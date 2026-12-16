@@ -105,6 +105,16 @@ func renderBoxHeader(rawTitle string, counter string) string {
 	return fmt.Sprintf("\n%s\n%s\n%s\n\n", topBorder, headerText, bottomBorder)
 }
 
+func renderFilterBar(m Model) string {
+	if m.filterActive {
+		return "    " + lipgloss.NewStyle().Foreground(lipgloss.Color("51")).Bold(true).Render("Filter: ") + m.filterInput.View() + footerHintStyle.Render("  ([Enter] apply • [Esc] clear)") + "\n"
+	}
+	if m.filterText != "" {
+		return "    " + lipgloss.NewStyle().Foreground(lipgloss.Color("228")).Bold(true).Render(fmt.Sprintf("Filter: %q", m.filterText)) + footerHintStyle.Render("  ([/] edit • [Esc] clear)") + "\n"
+	}
+	return ""
+}
+
 func renderDatabaseMatchCamera(title string, items [][2]string, cursor int, searchStr string) string {
 	maxNameLen := 0
 	for _, item := range items {
@@ -179,7 +189,7 @@ func renderDatabaseMatchCamera(title string, items [][2]string, cursor int, sear
 			s += fmt.Sprintf("      %s\n", displayRow)
 		}
 	}
-	s += "\n" + footerHintStyle.Render("    [↑/↓ or j/k] Select • [0-9] Jump • [Enter] Choose • [Backspace/Esc] Back") + "\n"
+	s += "\n" + footerHintStyle.Render("    [↑/↓ or j/k] Select • [/] Filter • [0-9] Jump • [Enter] Choose • [Backspace/Esc] Back") + "\n"
 	return s
 }
 
@@ -936,8 +946,9 @@ func (m Model) View() string {
 		return fmt.Sprintf("%s%s\n\n%s\n", boxBlock, inputStr, footer)
 
 	case StateMovieSelect:
+		movies := filteredMovies(m)
 		var items [][2]string
-		for _, r := range m.cinemetaMovies {
+		for _, r := range movies {
 			year := r.Year
 			if year == "" {
 				year = r.ReleaseInfo
@@ -948,13 +959,17 @@ func (m Model) View() string {
 			items = append(items, [2]string{r.Name, year})
 		}
 		if len(items) == 0 {
+			if m.filterText != "" || m.filterActive {
+				return renderFilterBar(m) + "\n  No movies match filter.\n\n  " + footerHintStyle.Render("[/] Edit Filter • [Esc] Clear Filter")
+			}
 			return "\n  ❌ No database matches found on Cinemeta.\n\n  " + footerHintStyle.Render("[Backspace/Esc] Back")
 		}
-		return renderDatabaseMatchCamera("SELECT DATABASE MATCH", items, m.cursor, m.dbMatchSearch)
+		return renderFilterBar(m) + renderDatabaseMatchCamera("SELECT DATABASE MATCH", items, m.cursor, m.dbMatchSearch)
 
 	case StateAnimeSelect:
+		animes := filteredAnime(m)
 		var items [][2]string
-		for _, a := range m.animeList {
+		for _, a := range animes {
 			yearStr := "N/A"
 			if a.Year > 0 {
 				yearStr = fmt.Sprintf("%d", a.Year)
@@ -963,30 +978,34 @@ func (m Model) View() string {
 			items = append(items, [2]string{fmt.Sprintf("[%s] %s", a.Type, a.Title), details})
 		}
 		if len(items) == 0 {
+			if m.filterText != "" || m.filterActive {
+				return renderFilterBar(m) + "\n  No anime matches filter.\n\n  " + footerHintStyle.Render("[/] Edit Filter • [Esc] Clear Filter")
+			}
 			return "\n  ❌ No database matches found on AniList/Kitsu.\n\n  " + footerHintStyle.Render("[Backspace/Esc] Back")
 		}
-		return renderDatabaseMatchCamera("SELECT DATABASE MATCH", items, m.cursor, m.dbMatchSearch)
+		return renderFilterBar(m) + renderDatabaseMatchCamera("SELECT DATABASE MATCH", items, m.cursor, m.dbMatchSearch)
 
 	case StateAnikotoShowSelect:
+		shows := filteredAnikotoShows(m)
 		rawName := "SELECT PROVIDER RESULT :"
 		if len(m.dbMatchSearch) > 0 {
 			rawName += " " + m.dbMatchSearch
 		}
 		cur := 0
-		if len(m.anikotoShows) > 0 {
+		if len(shows) > 0 {
 			cur = m.cursor + 1
 		}
-		boxBlock := renderBoxHeader(rawName, fmt.Sprintf("   %d/%d", cur, len(m.anikotoShows)))
+		boxBlock := renderBoxHeader(rawName, fmt.Sprintf("   %d/%d", cur, len(shows))) + renderFilterBar(m)
 
 		maxGlobalRows := termHeight - 10
 		if maxGlobalRows < 5 {
 			maxGlobalRows = 5
 		}
-		start, end := visibleWindow(m.cursor, len(m.anikotoShows), maxGlobalRows)
+		start, end := visibleWindow(m.cursor, len(shows), maxGlobalRows)
 
 		var optsUI string
 		for i := start; i < end; i++ {
-			s := m.anikotoShows[i]
+			s := shows[i]
 			title := truncateRunes(fmt.Sprintf("%d. %s", i+1, s.Title), width-12)
 			if i == m.cursor {
 				optsUI += "      " + selectedRowStyle.Render(" • "+title+" ") + "\n"
@@ -994,29 +1013,30 @@ func (m Model) View() string {
 				optsUI += fmt.Sprintf("         %s \n", title)
 			}
 		}
-		optsUI += "\n" + footerHintStyle.Render("    [↑/↓ or j/k] Select • [0-9] Jump • [Enter] Choose • [Backspace/Esc] Back") + "\n"
+		optsUI += "\n" + footerHintStyle.Render("    [↑/↓ or j/k] Select • [/] Filter • [0-9] Jump • [Enter] Choose • [Backspace/Esc] Back") + "\n"
 		return boxBlock + optsUI
 
 	case StateAnikotoEpSelect:
+		eps := filteredAnikotoEps(m)
 		rawName := "SELECT EPISODE NUMBER :"
 		if len(m.dbMatchSearch) > 0 {
 			rawName += " " + m.dbMatchSearch
 		}
 		cur := 0
-		if len(m.anikotoEpisodes) > 0 {
+		if len(eps) > 0 {
 			cur = m.cursor + 1
 		}
-		boxBlock := renderBoxHeader(rawName, fmt.Sprintf("   %d/%d", cur, len(m.anikotoEpisodes)))
+		boxBlock := renderBoxHeader(rawName, fmt.Sprintf("   %d/%d", cur, len(eps))) + renderFilterBar(m)
 
 		maxGlobalRows := termHeight - 10
 		if maxGlobalRows < 5 {
 			maxGlobalRows = 5
 		}
-		start, end := visibleWindow(m.cursor, len(m.anikotoEpisodes), maxGlobalRows)
+		start, end := visibleWindow(m.cursor, len(eps), maxGlobalRows)
 
 		var optsUI string
 		for i := start; i < end; i++ {
-			ep := m.anikotoEpisodes[i]
+			ep := eps[i]
 			title := fmt.Sprintf("%d. Episode %s", i+1, ep.Num)
 			epKey := fmt.Sprintf("anime:%s:ep%s", m.anikotoWatchURL, ep.Num)
 			watchedTag := ""
@@ -1033,7 +1053,7 @@ func (m Model) View() string {
 				}
 			}
 		}
-		optsUI += "\n" + footerHintStyle.Render("    [↑/↓ or j/k] Select • [0-9] Jump • [Enter] Choose • [Backspace/Esc] Back") + "\n"
+		optsUI += "\n" + footerHintStyle.Render("    [↑/↓ or j/k] Select • [/] Filter • [0-9] Jump • [Enter] Choose • [Backspace/Esc] Back") + "\n"
 		return boxBlock + optsUI
 
 	case StateAnikotoModeSelect:
@@ -1051,25 +1071,26 @@ func (m Model) View() string {
 		return boxBlock + optsUI
 
 	case StateAsianShowSelect:
+		shows := filteredAsianShows(m)
 		rawName := "SELECT DRAMA RESULT :"
 		if len(m.dbMatchSearch) > 0 {
 			rawName += " " + m.dbMatchSearch
 		}
 		cur := 0
-		if len(m.asianShows) > 0 {
+		if len(shows) > 0 {
 			cur = m.cursor + 1
 		}
-		boxBlock := renderBoxHeader(rawName, fmt.Sprintf("   %d/%d", cur, len(m.asianShows)))
+		boxBlock := renderBoxHeader(rawName, fmt.Sprintf("   %d/%d", cur, len(shows))) + renderFilterBar(m)
 
 		maxGlobalRows := termHeight - 10
 		if maxGlobalRows < 5 {
 			maxGlobalRows = 5
 		}
-		start, end := visibleWindow(m.cursor, len(m.asianShows), maxGlobalRows)
+		start, end := visibleWindow(m.cursor, len(shows), maxGlobalRows)
 
 		var optsUI string
 		for i := start; i < end; i++ {
-			s := m.asianShows[i]
+			s := shows[i]
 			title := truncateRunes(fmt.Sprintf("%d. %s (%s)", i+1, s.Title, strings.ToUpper(s.Type)), width-12)
 			if i == m.cursor {
 				optsUI += "      " + selectedRowStyle.Render(" • "+title+" ") + "\n"
@@ -1077,29 +1098,30 @@ func (m Model) View() string {
 				optsUI += fmt.Sprintf("         %s \n", title)
 			}
 		}
-		optsUI += "\n" + footerHintStyle.Render("    [↑/↓ or j/k] Select • [0-9] Jump • [Enter] Choose • [Backspace/Esc] Back") + "\n"
+		optsUI += "\n" + footerHintStyle.Render("    [↑/↓ or j/k] Select • [/] Filter • [0-9] Jump • [Enter] Choose • [Backspace/Esc] Back") + "\n"
 		return boxBlock + optsUI
 
 	case StateAsianEpSelect:
+		eps := filteredAsianEps(m)
 		rawName := "SELECT EPISODE NUMBER :"
 		if len(m.dbMatchSearch) > 0 {
 			rawName += " " + m.dbMatchSearch
 		}
 		cur := 0
-		if len(m.asianEpisodes) > 0 {
+		if len(eps) > 0 {
 			cur = m.cursor + 1
 		}
-		boxBlock := renderBoxHeader(rawName, fmt.Sprintf("   %d/%d", cur, len(m.asianEpisodes)))
+		boxBlock := renderBoxHeader(rawName, fmt.Sprintf("   %d/%d", cur, len(eps))) + renderFilterBar(m)
 
 		maxGlobalRows := termHeight - 10
 		if maxGlobalRows < 5 {
 			maxGlobalRows = 5
 		}
-		start, end := visibleWindow(m.cursor, len(m.asianEpisodes), maxGlobalRows)
+		start, end := visibleWindow(m.cursor, len(eps), maxGlobalRows)
 
 		var optsUI string
 		for i := start; i < end; i++ {
-			ep := m.asianEpisodes[i]
+			ep := eps[i]
 			title := fmt.Sprintf("%d. Episode %s", i+1, ep.Title)
 			epKey := fmt.Sprintf("asian:%s:%s", m.selectedAsianShow.Title, ep.Title)
 			watchedTag := ""
@@ -1116,12 +1138,13 @@ func (m Model) View() string {
 				}
 			}
 		}
-		optsUI += "\n" + footerHintStyle.Render("    [↑/↓ or j/k] Select • [0-9] Jump • [Enter] Play • [Backspace/Esc] Back") + "\n"
+		optsUI += "\n" + footerHintStyle.Render("    [↑/↓ or j/k] Select • [/] Filter • [0-9] Jump • [Enter] Play • [Backspace/Esc] Back") + "\n"
 		return boxBlock + optsUI
 
 	case StateTVShowSelect:
+		shows := filteredTVShows(m)
 		var items [][2]string
-		for _, show := range m.tvShows {
+		for _, show := range shows {
 			year := show.Premiered
 			if len(year) >= 4 {
 				year = year[:4]
@@ -1129,9 +1152,12 @@ func (m Model) View() string {
 			items = append(items, [2]string{show.Name, year})
 		}
 		if len(items) == 0 {
+			if m.filterText != "" || m.filterActive {
+				return renderFilterBar(m) + "\n  No shows match filter.\n\n  " + footerHintStyle.Render("[/] Edit Filter • [Esc] Clear Filter")
+			}
 			return "\n  ❌ No database matches found.\n\n  " + footerHintStyle.Render("[Backspace/Esc] Back")
 		}
-		return renderDatabaseMatchCamera("SELECT DATABASE MATCH", items, m.cursor, m.dbMatchSearch)
+		return renderFilterBar(m) + renderDatabaseMatchCamera("SELECT DATABASE MATCH", items, m.cursor, m.dbMatchSearch)
 
 	case StateTVSeasonSelect:
 		var opts []string
@@ -1160,6 +1186,7 @@ func (m Model) View() string {
 		return s.String()
 
 	case StateTVFileSelect:
+		files := filteredTVFiles(m)
 		rawTitle := strings.ToUpper(m.currentQuery)
 		spaced := strings.Join(strings.Split(rawTitle, ""), " ")
 		bigTitle := strings.ReplaceAll(spaced, "   ", "     ")
@@ -1194,17 +1221,18 @@ func (m Model) View() string {
 		bottomBorder := "    └" + strings.Repeat("─", 32) + "┘"
 
 		currentLocal := 0
-		if len(m.tvFiles) > 0 {
+		if len(files) > 0 {
 			currentLocal = m.cursor + 1
 		}
 		counterStr := ""
-		if len(m.tvFiles) > 0 {
-			counterStr = fmt.Sprintf("  |  %d/%d", currentLocal, len(m.tvFiles))
+		if len(files) > 0 {
+			counterStr = fmt.Sprintf("  |  %d/%d", currentLocal, len(files))
 		}
-		s.WriteString("\n" + topBorder + "\n" + headerText + counterStr + "\n" + bottomBorder + "\n\n")
+		s.WriteString("\n" + topBorder + "\n" + headerText + counterStr + "\n" + bottomBorder + "\n")
+		s.WriteString(renderFilterBar(m) + "\n")
 
 		const maxLocalItems = 10
-		start, end := visibleWindow(m.cursor, len(m.tvFiles), maxLocalItems)
+		start, end := visibleWindow(m.cursor, len(files), maxLocalItems)
 		maxEpWidth := minInt(56, width-14)
 		if maxEpWidth < 20 {
 			maxEpWidth = 20
@@ -1212,14 +1240,14 @@ func (m Model) View() string {
 
 		for i := start; i < end; i++ {
 			isTarget := (i == m.cursor)
-			fileText := m.tvFiles[i]
+			fileText := files[i]
 
 			fields := strings.Fields(fileText)
 			if len(fields) > 1 && len(fields[0]) > 0 && fields[0][0] >= '0' && fields[0][0] <= '9' {
 				fileText = strings.TrimSpace(strings.TrimPrefix(fileText, fields[0]))
 			}
 
-			epKey := fmt.Sprintf("tv:%s:s%02d:%s", m.selectedShow, m.selectedSeason, m.tvFiles[i])
+			epKey := fmt.Sprintf("tv:%s:s%02d:%s", m.selectedShow, m.selectedSeason, files[i])
 			watched := config.IsEpisodeWatched(epKey)
 			paddedEp := padRightVisual(fileText, maxEpWidth)
 
@@ -1238,7 +1266,7 @@ func (m Model) View() string {
 			}
 		}
 
-		s.WriteString("\n" + footerHintStyle.Render("    [↑/↓ or j/k] Select • [0-9] Jump Ep • [Enter] Stream • [Backspace/Esc] Back") + "\n")
+		s.WriteString("\n" + footerHintStyle.Render("    [↑/↓ or j/k] Select • [/] Filter • [0-9] Jump Ep • [Enter] Stream • [Backspace/Esc] Back") + "\n")
 		return s.String()
 
 	case StateLoading:
@@ -1264,11 +1292,13 @@ func (m Model) View() string {
 		} else {
 			rawQual = strings.ToUpper(rawQual)
 		}
-		paddedQual := centerStr(rawQual, width)
+		paddedQual := centerStr(fmt.Sprintf("%s  •  Sort: %s", rawQual, sortModeLabel(m.sortMode)), width)
 
 		var s strings.Builder
-		s.WriteString(fmt.Sprintf("\n%s\n%s\n%s\n%s\n\n", dotted, coloredTitle, dotted, paddedQual))
+		s.WriteString(fmt.Sprintf("\n%s\n%s\n%s\n%s\n", dotted, coloredTitle, dotted, paddedQual))
+		s.WriteString(renderFilterBar(m) + "\n")
 
+		groups, filteredTotal := filteredGroups(m)
 		var rows []renderRow
 		var highlightedResult *prowlarr.ProwlarrResult
 		globalMovieCounter := 0
@@ -1286,7 +1316,7 @@ func (m Model) View() string {
 			titleColWidth = 18
 		}
 
-		for _, g := range m.groups {
+		for _, g := range groups {
 			if g.Status == "No Matches" || (g.Status == "Complete" && len(g.Results) == 0) {
 				continue
 			}
@@ -1390,7 +1420,12 @@ func (m Model) View() string {
 			rows = append(rows, renderRow{text: ""})
 		}
 
-		if m.totalMovies == 0 && m.pendingSearch == 0 {
+		if filteredTotal == 0 && m.pendingSearch == 0 {
+			if m.filterText != "" {
+				s.WriteString("     No torrents match filter.\n\n")
+				s.WriteString("     " + footerHintStyle.Render("[/] Edit Filter • [Esc] Clear Filter • [q] Quit") + "\n")
+				return s.String()
+			}
 			s.WriteString("     ❌ No unmasked swarms found.\n\n")
 			s.WriteString("     " + footerHintStyle.Render("[Backspace/Esc] Change Quality / Search • [q] Quit") + "\n")
 			return s.String()
@@ -1423,7 +1458,7 @@ func (m Model) View() string {
 			)
 			s.WriteString("\n    " + lipgloss.NewStyle().Foreground(lipgloss.Color("228")).Render(detail))
 		}
-		s.WriteString("\n    " + footerHintStyle.Render("[↑/↓ or j/k] Select • [Enter] Stream • [Backspace/Esc] Back • [q] Quit") + "\n")
+		s.WriteString("\n    " + footerHintStyle.Render("[↑/↓ or j/k] Select • [/] Filter • [t] Sort • [Enter] Stream • [Backspace/Esc] Back • [q] Quit") + "\n")
 
 		return s.String()
 	}
