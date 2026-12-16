@@ -25,10 +25,23 @@ type IndexerGroup struct {
 }
 
 // --- Western Models ---
+type TVMazeExternals struct {
+	IMDB string `json:"imdb"`
+}
+
 type TVMazeShow struct {
-	ID        int    `json:"id"`
-	Name      string `json:"name"`
-	Premiered string `json:"premiered"`
+	ID        int             `json:"id"`
+	Name      string          `json:"name"`
+	Premiered string          `json:"premiered"`
+	Externals TVMazeExternals `json:"externals"`
+	ImdbID    string          `json:"imdb_id,omitempty"`
+}
+
+func (s TVMazeShow) ResolveIMDB() string {
+	if s.ImdbID != "" {
+		return s.ImdbID
+	}
+	return s.Externals.IMDB
 }
 
 type TVMazeSearchResult struct {
@@ -59,11 +72,12 @@ type CinemetaCatalog struct {
 
 // --- Anime Models ---
 type JikanAnime struct {
-	MalID    int    `json:"mal_id"`
-	Title    string `json:"title"`
-	Type     string `json:"type"`
-	Year     int    `json:"year"`
-	Episodes int    `json:"episodes"`
+	MalID     int    `json:"mal_id"`
+	AniListID int    `json:"anilist_id,omitempty"`
+	Title     string `json:"title"`
+	Type      string `json:"type"`
+	Year      int    `json:"year"`
+	Episodes  int    `json:"episodes"`
 }
 
 type JikanResponse struct {
