@@ -953,3 +953,121 @@ func TestView_StateList_ShowsReleaseTitles(t *testing.T) {
 		t.Errorf("expected StateList to display second release format, got:\n%s", out)
 	}
 }
+
+func TestFilterMode_TVFilesAndList(t *testing.T) {
+	m := Model{
+		state:          StateTVFileSelect,
+		terminalWidth:  100,
+		terminalHeight: 30,
+		tvFiles: []string{
+			"0 Ep 01 Pilot",
+			"1 Ep 02 Cat's in the Bag",
+			"2 Ep 03 And the Bag's in the River",
+		},
+	}
+
+	// Press '/' to activate filter
+	m1, _ := m.Update(tea.KeyMsg{Type: tea.KeyRunes, Runes: []rune{'/'}})
+	mod := m1.(Model)
+	if !mod.filterActive {
+		t.Fatal("expected filterActive to be true after pressing '/'")
+	}
+
+	// Type "river"
+	for _, r := range "river" {
+		mNext, _ := mod.Update(tea.KeyMsg{Type: tea.KeyRunes, Runes: []rune{r}})
+		mod = mNext.(Model)
+	}
+	if mod.filterText != "river" {
+		t.Fatalf("expected filterText='river', got %q", mod.filterText)
+	}
+	filtered := filteredTVFiles(mod)
+	if len(filtered) != 1 || filtered[0] != "2 Ep 03 And the Bag's in the River" {
+		t.Fatalf("expected filteredTVFiles to match Ep 03, got %v", filtered)
+	}
+
+	// Press Enter to apply filter and exit edit mode
+	m2, _ := mod.Update(tea.KeyMsg{Type: tea.KeyEnter})
+	mod = m2.(Model)
+	if mod.filterActive {
+		t.Error("expected filterActive=false after Enter")
+	}
+	if mod.filterText != "river" {
+		t.Error("expected filterText to remain 'river' after Enter")
+	}
+}
+
+func TestFilterMode_EscClearsBeforeBack(t *testing.T) {
+	m := Model{
+		state:          StateTVFileSelect,
+		terminalWidth:  100,
+		terminalHeight: 30,
+		filterText:     "pilot",
+		tvFiles:        []string{"0 Ep 01 Pilot", "1 Ep 02 Other"},
+	}
+
+	// First Esc clears filter and stays on StateTVFileSelect
+	m1, _ := m.Update(tea.KeyMsg{Type: tea.KeyEsc})
+	mod := m1.(Model)
+	if mod.state != StateTVFileSelect {
+		t.Errorf("expected first Esc to stay in StateTVFileSelect, got %v", mod.state)
+	}
+	if mod.filterText != "" {
+		t.Errorf("expected filterText cleared, got %q", mod.filterText)
+	}
+
+	// Second Esc goes back to StateList
+	m2, _ := mod.Update(tea.KeyMsg{Type: tea.KeyEsc})
+	mod2 := m2.(Model)
+	if mod2.state != StateList {
+		t.Errorf("expected second Esc to navigate back to StateList, got %v", mod2.state)
+	}
+}
+
+func TestStateList_SortModes(t *testing.T) {
+	m := Model{
+		state: StateList,
+		groups: []prowlarr.IndexerGroup{
+			{
+				ID:     1,
+				Name:   "Indexer",
+				Status: "Complete",
+				Results: []prowlarr.ProwlarrResult{
+					{Title: "Movie.1080p.x264", Seeders: 100, Size: 5 * 1024 * 1024 * 1024},
+					{Title: "Movie.1080p.x265-PSA", Seeders: 40, Size: 2 * 1024 * 1024 * 1024},
+					{Title: "Movie.2160p.REMUX", Seeders: 10, Size: 30 * 1024 * 1024 * 1024},
+				},
+			},
+		},
+	}
+
+	// Default: Seeders desc -> x264 (100) first
+	g0, _ := filteredGroups(m)
+	if g0[0].Results[0].Title != "Movie.1080p.x264" {
+		t.Errorf("Seeders sort expected x264 first, got %s", g0[0].Results[0].Title)
+	}
+
+	// Press 't' -> SortBySizeAsc (2 GB first)
+	m1, _ := m.Update(tea.KeyMsg{Type: tea.KeyRunes, Runes: []rune{'t'}})
+	mod := m1.(Model)
+	g1, _ := filteredGroups(mod)
+	if g1[0].Results[0].Title != "Movie.1080p.x265-PSA" {
+		t.Errorf("SizeAsc sort expected 2GB x265 first, got %s", g1[0].Results[0].Title)
+	}
+
+	// Press 't' -> SortBySizeDesc (30 GB first)
+	m2, _ := mod.Update(tea.KeyMsg{Type: tea.KeyRunes, Runes: []rune{'t'}})
+	mod = m2.(Model)
+	g2, _ := filteredGroups(mod)
+	if g2[0].Results[0].Title != "Movie.2160p.REMUX" {
+		t.Errorf("SizeDesc sort expected 30GB REMUX first, got %s", g2[0].Results[0].Title)
+	}
+
+	// Press 't' -> SortByHEVC (x265-PSA first)
+	m3, _ := mod.Update(tea.KeyMsg{Type: tea.KeyRunes, Runes: []rune{'t'}})
+	mod = m3.(Model)
+	g3, _ := filteredGroups(mod)
+	if g3[0].Results[0].Title != "Movie.1080p.x265-PSA" {
+		t.Errorf("HEVC sort expected x265-PSA first, got %s", g3[0].Results[0].Title)
+	}
+}
