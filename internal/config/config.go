@@ -504,6 +504,9 @@ type ResumeState struct {
 	FileIndex    string  `json:"fileIndex,omitempty"`
 	Referer      string  `json:"referer,omitempty"`
 	SubtitleURL  string  `json:"subtitleURL,omitempty"`
+	ImdbID       string  `json:"imdbId,omitempty"`
+	MalID        int     `json:"malId,omitempty"`
+	AniListID    int     `json:"aniListId,omitempty"`
 	TimePos      float64 `json:"timePos,omitempty"`
 	Duration     float64 `json:"duration,omitempty"`
 	UpdatedAt    string  `json:"updatedAt"`
@@ -560,7 +563,11 @@ func SaveResumeState(state ResumeState) error {
 	if err != nil {
 		return err
 	}
-	return writeFileAtomic(ResumeStatePath(), data, 0644)
+	if err := writeFileAtomic(ResumeStatePath(), data, 0644); err != nil {
+		return err
+	}
+	_ = UpsertHistory(HistoryEntryFromResume(state))
+	return nil
 }
 
 // ClearResumeState removes the saved resume state.
