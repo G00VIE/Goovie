@@ -790,6 +790,7 @@ func (m Model) View() string {
 
 		subtitleStyle := lipgloss.NewStyle().Align(lipgloss.Center)
 		enterInst := subtitleStyle.Render("[ ENTER ] to continue")
+		historyInst := subtitleStyle.Render("[ H ] Watch History")
 		setupInst := subtitleStyle.Render("[ S ] Setup & System Health")
 		escInst := subtitleStyle.Render("[ ESC / Q ] to exit")
 
@@ -832,6 +833,8 @@ func (m Model) View() string {
 
 		items = append(items,
 			enterInst,
+			"\n",
+			historyInst,
 			"\n",
 			setupInst,
 			"\n",
@@ -891,7 +894,7 @@ func (m Model) View() string {
 			cardsBlock = lipgloss.JoinHorizontal(lipgloss.Top, movieCard, spacingPad, tvCard, spacingPad, animeCard)
 		}
 
-		footerText := "[←/→ or h/l] Select • [Enter] Choose • [s] Setup • [Esc] Back • [q] Quit"
+		footerText := "[←/→] Select • [Enter] Choose • [h] History • [s] Setup • [Esc] Back • [q] Quit"
 		if getResumeStateForView(m) != nil {
 			footerText = "[c] Resume • " + footerText
 		}
@@ -958,8 +961,60 @@ func (m Model) View() string {
 		}
 		boxBlock := renderBoxHeader(fmt.Sprintf("ENTER %s TITLE", modeStr), "")
 		inputStr := fmt.Sprintf("      %s", m.textInput.View())
-		footer := footerHintStyle.Render("    [Enter] Search • [Esc] Back")
+		hint := "[Enter] Search • [Esc] Back"
+		if !m.isAsian {
+			hint = "[Enter] Search • [Tab] Trending • [Esc] Back"
+		}
+		footer := footerHintStyle.Render("    " + hint)
 		return fmt.Sprintf("%s%s\n\n%s\n", boxBlock, inputStr, footer)
+
+	case StateHistory:
+		entries := m.historyEntries
+		if !m.historyLoaded {
+			entries, _ = config.LoadHistory()
+		}
+		cur := 0
+		if len(entries) > 0 {
+			cur = m.cursor + 1
+		}
+		boxBlock := renderBoxHeader("CONTINUE WATCHING HISTORY", fmt.Sprintf("   %d/%d", cur, len(entries)))
+		if len(entries) == 0 {
+			return boxBlock + "      No watch history yet.\n\n" + footerHintStyle.Render("    [Backspace/Esc] Back")
+		}
+		maxRows := termHeight - 10
+		if maxRows < 5 {
+			maxRows = 5
+		}
+		start, end := visibleWindow(m.cursor, len(entries), maxRows)
+		var out strings.Builder
+		out.WriteString(boxBlock)
+		for i := start; i < end; i++ {
+			e := entries[i]
+			label := e.Title
+			if e.Season > 0 && e.Episode > 0 {
+				label = fmt.Sprintf("%s S%02dE%02d", e.Title, e.Season, e.Episode)
+			} else if e.EpisodeTitle != "" {
+				label = fmt.Sprintf("%s (%s)", e.Title, e.EpisodeTitle)
+			}
+			prog := ""
+			if e.TimePos > 0 {
+				cm, cs := int(e.TimePos)/60, int(e.TimePos)%60
+				if e.Duration > 0 {
+					dm, ds := int(e.Duration)/60, int(e.Duration)%60
+					prog = fmt.Sprintf(" [%02d:%02d / %02d:%02d]", cm, cs, dm, ds)
+				} else {
+					prog = fmt.Sprintf(" [%02d:%02d]", cm, cs)
+				}
+			}
+			rowText := padRightVisual(fmt.Sprintf("%2d. [%s] %s%s", i+1, strings.ToUpper(e.MediaType), label, prog), minInt(width-12, 76))
+			if i == m.cursor {
+				out.WriteString("    " + selectedRowStyle.Render("  ● "+rowText+"  ") + "\n")
+			} else {
+				out.WriteString("        " + rowText + "\n")
+			}
+		}
+		out.WriteString("\n" + footerHintStyle.Render("    [↑/↓ or j/k] Select • [Enter] Resume • [d] Remove • [Backspace/Esc] Back") + "\n")
+		return out.String()
 
 	case StateMovieSelect:
 		movies := filteredMovies(m)

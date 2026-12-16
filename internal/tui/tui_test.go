@@ -1104,3 +1104,62 @@ func TestUpdateAvailableMsg_SubtleFrontPageNoticeAndToggle(t *testing.T) {
 		t.Error("expected [v] to toggle update notifications off")
 	}
 }
+
+func TestStateHistory_OpenNavigateRemove(t *testing.T) {
+	home := t.TempDir()
+	t.Setenv("HOME", home)
+	t.Setenv("USERPROFILE", home)
+
+	_ = config.SaveResumeState(config.ResumeState{
+		MediaType: "movie",
+		Title:     "The Matrix",
+		Target:    "magnet:?xt=urn:btih:matrix",
+		TimePos:   300,
+		Duration:  7200,
+	})
+
+	m := Model{
+		state:          StateFrontPage,
+		terminalWidth:  100,
+		terminalHeight: 30,
+	}
+
+	// Open history via [h]
+	m1, _ := m.Update(tea.KeyMsg{Type: tea.KeyRunes, Runes: []rune{'h'}})
+	mod := m1.(Model)
+	if mod.state != StateHistory {
+		t.Fatalf("expected StateHistory on 'h', got %v", mod.state)
+	}
+	viewOut := mod.View()
+	if !strings.Contains(viewOut, "The Matrix") {
+		t.Errorf("expected history view to display The Matrix, got:\n%s", viewOut)
+	}
+
+	// Remove entry via [d]
+	m2, _ := mod.Update(tea.KeyMsg{Type: tea.KeyRunes, Runes: []rune{'d'}})
+	mod2 := m2.(Model)
+	if len(mod2.historyEntries) != 0 {
+		t.Errorf("expected 0 history entries after 'd', got %d", len(mod2.historyEntries))
+	}
+
+	// Esc goes back to FrontPage
+	m3, _ := mod2.Update(tea.KeyMsg{Type: tea.KeyEsc})
+	mod3 := m3.(Model)
+	if mod3.state != StateFrontPage {
+		t.Errorf("expected StateFrontPage on Esc, got %v", mod3.state)
+	}
+}
+
+func TestStateSearch_TabTriggersTrending(t *testing.T) {
+	m := Model{
+		state: StateSearch,
+	}
+	m1, cmd := m.Update(tea.KeyMsg{Type: tea.KeyTab})
+	mod := m1.(Model)
+	if mod.state != StateLoading {
+		t.Errorf("expected StateLoading after Tab in search, got %v", mod.state)
+	}
+	if cmd == nil {
+		t.Error("expected non-nil trending fetch cmd")
+	}
+}

@@ -89,6 +89,7 @@ const (
 	StateLoadingTorrent
 	StateSystemHealthCheck
 	StateInstallingDependencies
+	StateHistory
 )
 
 const (
@@ -146,6 +147,7 @@ type Model struct {
 
 	cinemetaMovies     []prowlarr.CinemetaMovie
 	selectedMovieTitle string
+	selectedImdbID     string
 	tvShows            []prowlarr.TVMazeShow
 	tvSeasons          []prowlarr.TVMazeSeason
 	tvEpisodes         []prowlarr.TVMazeEpisode
@@ -181,6 +183,8 @@ type Model struct {
 	hasReturnState           bool
 	cachedResume             *config.ResumeState
 	resumeLoaded             bool
+	historyEntries           []config.HistoryEntry
+	historyLoaded            bool
 	cachedCacheBytes         int64
 	cacheSizeLoaded          bool
 
@@ -219,6 +223,10 @@ func (m *Model) refreshCachedState() {
 	sz, _ := config.GetTorrentCacheSize()
 	m.cachedCacheBytes = sz
 	m.cacheSizeLoaded = true
+
+	hist, _ := config.LoadHistory()
+	m.historyEntries = hist
+	m.historyLoaded = true
 }
 
 func (m Model) Init() tea.Cmd {
