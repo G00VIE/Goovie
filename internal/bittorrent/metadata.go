@@ -3,7 +3,7 @@ package bittorrent
 import (
 	"context"
 	"fmt"
-	"path/filepath"
+	"os"
 	"time"
 
 	"bubble-stream/internal/sysutil"
@@ -36,16 +36,37 @@ func FormatBytes(b int64) string {
 	return fmt.Sprintf("%.1f %cB", float64(b)/float64(div), "KMGTPE"[exp])
 }
 
-// FetchFiles downloads torrent metadata in memory and returns all files within the torrent.
-func (e *Engine) FetchFiles(magnet string, timeout time.Duration) ([]FileItem, error) {
-	cl := e.Client()
-	if cl == nil {
+// FetchFiles downloads torrent metadata in an isolated ephemeral engine and returns all files within the torrent.
+// This never modifies or deletes files inside the persistent torrent_cache directory.
+func (e *Engine) FetchFiles(source string, timeout time.Duration) ([]FileItem, error) {
+	if e.Client() == nil {
 		return nil, fmt.Errorf("engine is closed")
 	}
 
-	t, err := cl.AddMagnet(magnet)
+	tmpDir, err := os.MkdirTemp("", "goovie_meta_*")
 	if err != nil {
-		return nil, fmt.Errorf("invalid magnet link: %w", err)
+		return nil, fmt.Errorf("failed to create metadata temp dir: %w", err)
+	}
+	sysutil.RegisterTempDir(tmpDir)
+
+	metaEngine, err := NewEphemeralEngine(tmpDir)
+	if err != nil {
+		sysutil.RemoveTempDir(tmpDir)
+		return nil, err
+	}
+	defer func() {
+		metaEngine.Close()
+		sysutil.RemoveTempDir(tmpDir)
+	}()
+
+	cl := metaEngine.Client()
+	if cl == nil {
+		return nil, fmt.Errorf("metadata engine is closed")
+	}
+
+	t, err := addTorrentSource(cl, source)
+	if err != nil {
+		return nil, err
 	}
 
 	var trackerTiers [][]string
@@ -54,13 +75,7 @@ func (e *Engine) FetchFiles(magnet string, timeout time.Duration) ([]FileItem, e
 	}
 	t.AddTrackers(trackerTiers)
 
-	defer func() {
-		info := t.Info()
-		t.Drop()
-		if info != nil && e.DataDir() != "" {
-			sysutil.RemoveTempDir(filepath.Join(e.DataDir(), info.Name))
-		}
-	}()
+	defer t.Drop()
 
 	ctx, cancel := context.WithTimeout(context.Background(), timeout)
 	defer cancel()

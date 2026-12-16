@@ -5,6 +5,7 @@ import (
 	"os"
 	"os/signal"
 	"strings"
+	"sync"
 	"syscall"
 	"time"
 
@@ -24,23 +25,25 @@ import (
 
 func main() {
 	sysutil.PurgeAllTempData()
-	defer func() {
-		bittorrent.CloseGlobalEngine()
-		player.CloseProxy()
-		sysutil.StopFlareSolverr()
-		_ = config.PruneTorrentCache(10, "")
-		sysutil.PurgeAllTempData()
-	}()
+
+	var cleanupOnce sync.Once
+	cleanup := func() {
+		cleanupOnce.Do(func() {
+			player.KillActivePlayer()
+			bittorrent.CloseGlobalEngine()
+			player.CloseProxy()
+			sysutil.StopFlareSolverr()
+			_ = config.PruneTorrentCache(config.GetCacheLimitGB(), "")
+			sysutil.PurgeAllTempData()
+		})
+	}
+	defer cleanup()
 
 	sigChan := make(chan os.Signal, 1)
 	signal.Notify(sigChan, os.Interrupt, syscall.SIGTERM)
 	go func() {
 		<-sigChan
-		bittorrent.CloseGlobalEngine()
-		player.CloseProxy()
-		sysutil.StopFlareSolverr()
-		_ = config.PruneTorrentCache(10, "")
-		sysutil.PurgeAllTempData()
+		cleanup()
 		os.Exit(0)
 	}()
 
@@ -221,9 +224,7 @@ func main() {
 
 	if _, err := p.Run(); err != nil {
 		fmt.Fprintf(os.Stderr, "Runtime structural panic: %v\n", err)
-		bittorrent.CloseGlobalEngine()
-		player.CloseProxy()
-		sysutil.PurgeAllTempData()
+		cleanup()
 		os.Exit(1)
 	}
 }

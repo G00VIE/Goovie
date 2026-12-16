@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"net/http"
+	"sync"
 	"time"
 )
 
@@ -14,12 +15,15 @@ type SkipTimestamps struct {
 	EdEnd   float64
 }
 
-var ActiveSkipTimestamps = SkipTimestamps{
-	OpStart: -1,
-	OpEnd:   -1,
-	EdStart: -1,
-	EdEnd:   -1,
-}
+var (
+	skipMu               sync.RWMutex
+	ActiveSkipTimestamps = SkipTimestamps{
+		OpStart: -1,
+		OpEnd:   -1,
+		EdStart: -1,
+		EdEnd:   -1,
+	}
+)
 
 type aniSkipResponse struct {
 	Found   bool `json:"found"`
@@ -32,8 +36,24 @@ type aniSkipResponse struct {
 	} `json:"results"`
 }
 
+// GetSkipTimestamps returns a thread-safe copy of the active intro/outro markers.
+func GetSkipTimestamps() SkipTimestamps {
+	skipMu.RLock()
+	defer skipMu.RUnlock()
+	return ActiveSkipTimestamps
+}
+
+// SetSkipTimestamps updates the active intro/outro markers safely.
+func SetSkipTimestamps(ts SkipTimestamps) {
+	skipMu.Lock()
+	defer skipMu.Unlock()
+	ActiveSkipTimestamps = ts
+}
+
 // ResetSkipTimestamps clears active intro/outro markers.
 func ResetSkipTimestamps() {
+	skipMu.Lock()
+	defer skipMu.Unlock()
 	ActiveSkipTimestamps = SkipTimestamps{
 		OpStart: -1,
 		OpEnd:   -1,
@@ -52,10 +72,13 @@ func FetchAniSkip(malID int, epNum string) SkipTimestamps {
 	url := fmt.Sprintf("https://api.aniskip.com/v2/skip-times/%d/%s?types=op&types=ed&episodeLength=0", malID, epNum)
 	client := &http.Client{Timeout: 3 * time.Second}
 	resp, err := client.Get(url)
-	if err != nil || resp.StatusCode != http.StatusOK {
+	if err != nil {
 		return res
 	}
 	defer resp.Body.Close()
+	if resp.StatusCode != http.StatusOK {
+		return res
+	}
 
 	var data aniSkipResponse
 	if err := json.NewDecoder(resp.Body).Decode(&data); err != nil || !data.Found {
@@ -71,6 +94,6 @@ func FetchAniSkip(malID int, epNum string) SkipTimestamps {
 			res.EdEnd = item.Interval.EndTime
 		}
 	}
-	ActiveSkipTimestamps = res
+	SetSkipTimestamps(res)
 	return res
 }

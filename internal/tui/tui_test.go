@@ -2,10 +2,12 @@ package tui
 
 import (
 	"image/color"
+	"os"
 	"strings"
 	"testing"
 
 	"bubble-stream/internal/config"
+	"bubble-stream/internal/player"
 	"bubble-stream/internal/prowlarr"
 	"bubble-stream/internal/sysutil"
 	tea "github.com/charmbracelet/bubbletea"
@@ -730,6 +732,10 @@ func TestSystemHealthMsg_Transitions(t *testing.T) {
 }
 
 func TestStateFrontPage_WithResumeBanner(t *testing.T) {
+	home := t.TempDir()
+	t.Setenv("HOME", home)
+	t.Setenv("USERPROFILE", home)
+
 	_ = config.SaveResumeState(config.ResumeState{
 		MediaType:    "tv",
 		Title:        "House of the Dragon",
@@ -764,6 +770,10 @@ func TestStateFrontPage_WithResumeBanner(t *testing.T) {
 }
 
 func TestKeyHandler_ResumePlayback_FrontPage(t *testing.T) {
+	home := t.TempDir()
+	t.Setenv("HOME", home)
+	t.Setenv("USERPROFILE", home)
+
 	_ = config.SaveResumeState(config.ResumeState{
 		MediaType: "movie",
 		Title:     "Inception",
@@ -789,6 +799,10 @@ func TestKeyHandler_ResumePlayback_FrontPage(t *testing.T) {
 }
 
 func TestKeyHandler_ClearTorrentCache_HealthCheck(t *testing.T) {
+	home := t.TempDir()
+	t.Setenv("HOME", home)
+	t.Setenv("USERPROFILE", home)
+
 	m := Model{
 		state:          StateSystemHealthCheck,
 		terminalWidth:  100,
@@ -803,6 +817,10 @@ func TestKeyHandler_ClearTorrentCache_HealthCheck(t *testing.T) {
 }
 
 func TestRenderSystemHealthCheck_ShowsClearCache(t *testing.T) {
+	home := t.TempDir()
+	t.Setenv("HOME", home)
+	t.Setenv("USERPROFILE", home)
+
 	m := Model{
 		state:          StateSystemHealthCheck,
 		terminalWidth:  100,
@@ -815,5 +833,123 @@ func TestRenderSystemHealthCheck_ShowsClearCache(t *testing.T) {
 	}
 	if !strings.Contains(out, "cached on disk") {
 		t.Errorf("expected cached on disk label in health check, got: %s", out)
+	}
+}
+
+func TestPlayerFinishedMsg_CrashInTVReturnsToTVFileSelect_NotMovies(t *testing.T) {
+	home := t.TempDir()
+	t.Setenv("HOME", home)
+	t.Setenv("USERPROFILE", home)
+
+	m := Model{
+		state:                    StateLoadingTorrent,
+		prevState:                StateTVFileSelect,
+		hasPrevState:             true,
+		returnStateAfterPlayback: StateTVFileSelect,
+		hasReturnState:           true,
+		isTVShow:                 true,
+		selectedShow:             "Breaking Bad",
+		selectedSeason:           1,
+		tvFiles:                  []string{"0 Ep 01 Pilot", "1 Ep 02 Cat's in the Bag"},
+		cursor:                   0,
+	}
+
+	// Simulate mpv crashing
+	m1, _ := m.Update(player.PlayerFinishedMsg{Err: os.ErrClosed})
+	mod := m1.(Model)
+	if mod.err == nil {
+		t.Fatal("expected error to be captured on crash")
+	}
+	if mod.state != StateTVFileSelect {
+		t.Fatalf("expected crash to stay in StateTVFileSelect, got %v", mod.state)
+	}
+
+	// Dismiss error with Enter -> stays in StateTVFileSelect (TV show preserved)
+	m2, _ := mod.Update(tea.KeyMsg{Type: tea.KeyEnter})
+	mod2 := m2.(Model)
+	if mod2.err != nil {
+		t.Errorf("expected error to be dismissed on Enter, got %v", mod2.err)
+	}
+	if mod2.state != StateTVFileSelect || !mod2.isTVShow {
+		t.Errorf("expected to stay in TV show episode select, got state=%v isTVShow=%v", mod2.state, mod2.isTVShow)
+	}
+
+	// Backspace from StateTVFileSelect -> goes to StateList (still TV!) -> StateQuality (TV) -> StateTVSeasonSelect
+	m3, _ := mod2.Update(tea.KeyMsg{Type: tea.KeyBackspace})
+	mod3 := m3.(Model)
+	if mod3.state != StateList || !mod3.isTVShow {
+		t.Errorf("expected StateList with isTVShow=true, got state=%v isTVShow=%v", mod3.state, mod3.isTVShow)
+	}
+	m4, _ := mod3.Update(tea.KeyMsg{Type: tea.KeyBackspace})
+	mod4 := m4.(Model)
+	if mod4.state != StateQuality || !mod4.isTVShow {
+		t.Errorf("expected StateQuality with isTVShow=true, got state=%v isTVShow=%v", mod4.state, mod4.isTVShow)
+	}
+	m5, _ := mod4.Update(tea.KeyMsg{Type: tea.KeyBackspace})
+	mod5 := m5.(Model)
+	if mod5.state != StateTVSeasonSelect {
+		t.Errorf("expected StateTVSeasonSelect (not Movie!), got state=%v", mod5.state)
+	}
+}
+
+func TestPlayerFinishedMsg_ResumeFromFrontPageReturnsToFrontPage(t *testing.T) {
+	home := t.TempDir()
+	t.Setenv("HOME", home)
+	t.Setenv("USERPROFILE", home)
+
+	_ = config.SaveResumeState(config.ResumeState{
+		MediaType: "tv",
+		Title:     "Breaking Bad",
+		Season:    1,
+		Episode:   1,
+		Target:    "magnet:?xt=urn:btih:mockih",
+	})
+
+	m := Model{
+		state:          StateFrontPage,
+		terminalWidth:  100,
+		terminalHeight: 30,
+	}
+
+	mLaunched, _ := m.Update(tea.KeyMsg{Type: tea.KeyRunes, Runes: []rune{'c'}})
+	modLaunched := mLaunched.(Model)
+	if modLaunched.state != StateLoadingTorrent {
+		t.Fatalf("expected StateLoadingTorrent on [c], got %v", modLaunched.state)
+	}
+
+	m1, _ := modLaunched.Update(player.PlayerFinishedMsg{Err: nil})
+	mod := m1.(Model)
+	if mod.state != StateFrontPage {
+		t.Errorf("expected return to StateFrontPage after resuming from FrontPage, got %v", mod.state)
+	}
+}
+
+func TestView_StateList_ShowsReleaseTitles(t *testing.T) {
+	m := Model{
+		state:          StateList,
+		terminalWidth:  120,
+		terminalHeight: 35,
+		currentQuery:   "Inception 2010",
+		qualityFilter:  "1080p",
+		totalMovies:    2,
+		cursor:         0,
+		groups: []prowlarr.IndexerGroup{
+			{
+				ID:     1,
+				Name:   "YTS",
+				Status: "Complete",
+				Results: []prowlarr.ProwlarrResult{
+					{Title: "Inception.2010.1080p.BluRay.x265-PSA", Seeders: 120, Size: 2 * 1024 * 1024 * 1024, Indexer: "YTS"},
+					{Title: "Inception.2010.1080p.WEB-DL.DDP5.1-NTb", Seeders: 80, Size: 8 * 1024 * 1024 * 1024, Indexer: "YTS"},
+				},
+			},
+		},
+	}
+	out := m.View()
+	if !strings.Contains(out, "Inception.2010.1080p.BluRay.x265-PSA") {
+		t.Errorf("expected StateList to display actual release title, got:\n%s", out)
+	}
+	if !strings.Contains(out, "WEB-DL") {
+		t.Errorf("expected StateList to display second release format, got:\n%s", out)
 	}
 }

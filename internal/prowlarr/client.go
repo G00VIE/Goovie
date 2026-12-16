@@ -241,10 +241,13 @@ func SearchSingleIndexer(query string, indexerID int, quality string, isTVShow b
 
 		client := http.Client{Timeout: 20 * time.Second}
 		resp, err := client.Get(apiUrl)
-		if err != nil || resp.StatusCode != 200 {
+		if err != nil {
 			return SearchResultMsg{IndexerID: indexerID, Results: []ProwlarrResult{}}
 		}
 		defer resp.Body.Close()
+		if resp.StatusCode != 200 {
+			return SearchResultMsg{IndexerID: indexerID, Results: []ProwlarrResult{}}
+		}
 
 		var rawResults []ProwlarrResult
 		json.NewDecoder(resp.Body).Decode(&rawResults)
@@ -266,7 +269,10 @@ func SearchSingleIndexer(query string, indexerID int, quality string, isTVShow b
 					seasonInt, _ := strconv.Atoi(seasonNum)
 					nextSeasonTag := fmt.Sprintf("s%02d", seasonInt+1)
 					nextSeasonStr := fmt.Sprintf("season %d", seasonInt+1)
-					if strings.Contains(title, nextSeasonTag) || strings.Contains(title, nextSeasonStr) || strings.Contains(title, fmt.Sprintf("season %02d", seasonInt+1)) {
+					isMultiSeasonPack := strings.Contains(title, "complete") ||
+						strings.Contains(title, fmt.Sprintf("%s-", targetTag)) ||
+						strings.Contains(title, fmt.Sprintf("season %s-", seasonNumTrimmed))
+					if !isMultiSeasonPack && (strings.Contains(title, nextSeasonTag) || strings.Contains(title, nextSeasonStr) || strings.Contains(title, fmt.Sprintf("season %02d", seasonInt+1))) {
 						continue
 					}
 
@@ -347,6 +353,7 @@ type AniListResponse struct {
 		Page struct {
 			Media []struct {
 				ID    int `json:"id"`
+				IDMal int `json:"idMal"`
 				Title struct {
 					Romaji  string `json:"romaji"`
 					English string `json:"english"`
@@ -383,6 +390,7 @@ func fetchAnimeFromAniList(query string, animeType string) ([]JikanAnime, error)
 		Page(page: 1, perPage: 10) {
 			media(search: $search, type: ANIME, format_in: $formatIn) {
 				id
+				idMal
 				title {
 					romaji
 					english
@@ -457,7 +465,7 @@ func fetchAnimeFromAniList(query string, animeType string) ([]JikanAnime, error)
 			title = m.Title.Romaji
 		}
 		animes = append(animes, JikanAnime{
-			MalID:    m.ID,
+			MalID:    m.IDMal,
 			Title:    title,
 			Type:     m.Format,
 			Year:     m.SeasonYear,
@@ -517,14 +525,13 @@ func fetchAnimeFromKitsu(query string, animeType string) ([]JikanAnime, error) {
 			title = item.Attributes.Titles.EnJp
 		}
 
-		id, _ := strconv.Atoi(item.ID)
 		year := 0
 		if len(item.Attributes.StartDate) >= 4 {
 			year, _ = strconv.Atoi(item.Attributes.StartDate[:4])
 		}
 
 		animes = append(animes, JikanAnime{
-			MalID:    id,
+			MalID:    0, // Kitsu ID is not a MyAnimeList ID; leave 0 so AniSkip isn't queried with a mismatched ID
 			Title:    title,
 			Type:     strings.ToUpper(item.Attributes.Subtype),
 			Year:     year,
@@ -634,15 +641,19 @@ func ResolveProxyLink(res ProwlarrResult, isAnime bool) string {
 						CheckRedirect: func(req *http.Request, via []*http.Request) error {
 							return http.ErrUseLastResponse
 						},
-						Timeout: 5 * time.Second,
+						Timeout: 10 * time.Second,
 					}
 					resp, err := client.Get(res.DownloadUrl)
 					if err == nil {
-						defer resp.Body.Close()
-						if resp.StatusCode >= 300 && resp.StatusCode < 400 {
-							loc := resp.Header.Get("Location")
-							if strings.HasPrefix(loc, "magnet:") {
-								base = loc
+						ct := strings.ToLower(resp.Header.Get("Content-Type"))
+						loc := resp.Header.Get("Location")
+						code := resp.StatusCode
+						resp.Body.Close()
+						if code >= 300 && code < 400 && strings.HasPrefix(loc, "magnet:") {
+							base = loc
+						} else if code == http.StatusOK && strings.Contains(ct, "bittorrent") {
+							if localPath, dlErr := downloadTorrentFile(res.DownloadUrl); dlErr == nil {
+								return localPath
 							}
 						}
 					}
@@ -663,7 +674,8 @@ func ResolveProxyLink(res ProwlarrResult, isAnime bool) string {
 }
 
 func downloadTorrentFile(dlUrl string) (string, error) {
-	resp, err := http.Get(dlUrl)
+	client := &http.Client{Timeout: 15 * time.Second}
+	resp, err := client.Get(dlUrl)
 	if err != nil {
 		return "", err
 	}

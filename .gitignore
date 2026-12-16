@@ -18,7 +18,9 @@ goovie.go
 # Root debug and screenshots
 /goovie.png
 /prowlar.png
-/torrent_debug.txt
+**/torrent_debug.txt
+*.log
+/goovie_data/
 
 # Brag video generation & media
 /brag-output/

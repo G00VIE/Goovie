@@ -21,8 +21,10 @@ opt.read_options(options, "goovie")
 local last_jump_pos = nil
 local last_osd_show = 0
 local last_save_time = 0
+local auto_skipped_op = false
+local auto_skipped_ed = false
 
--- Persist current playback position to pos_file for resume
+-- Persist current playback position to pos_file for resume (cross-platform safe)
 local function save_position()
     if not options.pos_file or options.pos_file == "" then
         return
@@ -32,9 +34,22 @@ local function save_position()
     if not pos or pos <= 0 then
         return
     end
+    local payload = string.format('{"timePos": %.2f, "duration": %.2f}\n', pos, dur or 0)
+    local tmp_path = options.pos_file .. ".tmp"
+    local tf = io.open(tmp_path, "w")
+    if tf then
+        tf:write(payload)
+        tf:close()
+        local ok = os.rename(tmp_path, options.pos_file)
+        if ok then
+            return
+        end
+        -- On Windows CRT, os.rename fails when destination already exists; remove temp and write directly
+        os.remove(tmp_path)
+    end
     local f = io.open(options.pos_file, "w")
     if f then
-        f:write(string.format('{"timePos": %.2f, "duration": %.2f}\n', pos, dur or 0))
+        f:write(payload)
         f:close()
     end
 end
@@ -85,6 +100,7 @@ local function do_skip()
     if options.op_start >= 0 and options.op_end > options.op_start then
         if cur_pos >= (options.op_start - 2) and cur_pos < options.op_end then
             last_jump_pos = cur_pos
+            auto_skipped_op = true
             mp.set_property_number("time-pos", options.op_end)
             mp.osd_message(string.format("⏩ Intro Skipped (➔ %02d:%02d) [Press U to Undo]", math.floor(options.op_end / 60), math.floor(options.op_end % 60)), 3)
             return
@@ -95,6 +111,7 @@ local function do_skip()
     if options.ed_start >= 0 and options.ed_end > options.ed_start then
         if cur_pos >= (options.ed_start - 2) and cur_pos < options.ed_end then
             last_jump_pos = cur_pos
+            auto_skipped_ed = true
             mp.set_property_number("time-pos", options.ed_end)
             mp.osd_message(string.format("⏩ Outro Skipped (➔ %02d:%02d) [Press U to Undo]", math.floor(options.ed_end / 60), math.floor(options.ed_end % 60)), 3)
             return
@@ -117,6 +134,7 @@ local function do_undo()
     if last_jump_pos then
         local restored = last_jump_pos
         last_jump_pos = nil
+        -- Keep auto_skipped flags set so auto-skip doesn't immediately re-skip what the user just undid
         mp.set_property_number("time-pos", restored)
         mp.osd_message(string.format("⏪ Jump Undone (Restored to %02d:%02d)", math.floor(restored / 60), math.floor(restored % 60)), 2.5)
     else
@@ -141,34 +159,40 @@ local function on_time_pos(_, cur_pos)
     -- Check Intro Window
     if options.op_start >= 0 and options.op_end > options.op_start then
         if cur_pos >= options.op_start and cur_pos < options.op_end then
-            if options.skip_mode == "auto" then
+            if options.skip_mode == "auto" and not auto_skipped_op then
+                auto_skipped_op = true
                 last_jump_pos = cur_pos
                 mp.set_property_number("time-pos", options.op_end)
                 mp.osd_message("⏩ Intro Auto-Skipped [Press U to Undo]", 3)
                 return
             end
-            if now - last_osd_show >= 1.2 then
+            if options.skip_mode == "prompt" and now - last_osd_show >= 1.2 then
                 last_osd_show = now
                 mp.osd_message(string.format("[ S ] Skip Intro ⏩ (➔ %02d:%02d)", math.floor(options.op_end / 60), math.floor(options.op_end % 60)), 1.2)
             end
             return
+        elseif cur_pos < options.op_start - 5 then
+            auto_skipped_op = false
         end
     end
 
     -- Check Outro Window
     if options.ed_start >= 0 and options.ed_end > options.ed_start then
         if cur_pos >= options.ed_start and cur_pos < options.ed_end then
-            if options.skip_mode == "auto" then
+            if options.skip_mode == "auto" and not auto_skipped_ed then
+                auto_skipped_ed = true
                 last_jump_pos = cur_pos
                 mp.set_property_number("time-pos", options.ed_end)
                 mp.osd_message("⏩ Outro Auto-Skipped [Press U to Undo]", 3)
                 return
             end
-            if now - last_osd_show >= 1.2 then
+            if options.skip_mode == "prompt" and now - last_osd_show >= 1.2 then
                 last_osd_show = now
                 mp.osd_message(string.format("[ S ] Skip Outro ⏩ (➔ %02d:%02d)", math.floor(options.ed_end / 60), math.floor(options.ed_end % 60)), 1.2)
             end
             return
+        elseif cur_pos < options.ed_start - 5 then
+            auto_skipped_ed = false
         end
     end
 end
@@ -230,6 +254,7 @@ mp.add_key_binding("i", "goovie-info", show_stream_info)
 mp.add_key_binding("I", "goovie-info-upper", show_stream_info)
 
 mp.register_event("file-loaded", scan_chapters)
+mp.register_event("seek", save_position)
 mp.register_event("shutdown", save_position)
 mp.observe_property("time-pos", "number", on_time_pos)
 mp.observe_property("paused-for-cache", "bool", on_paused_for_cache)

@@ -35,9 +35,7 @@ var LoadingPhrases = []string{
 	"Bird up!",
 	"Time to deliver a pizza ball...",
 	"Who killed Hannibal?",
-	"Bombing Israel?!",
 	"Show me what you got...",
-	"Legalize nuclear bombs...",
 	"Waking up Manager Kim...",
 	"Regressing to chapter 1...",
 	"Hiding my power level...",
@@ -56,7 +54,7 @@ func tickLoadingText() tea.Cmd {
 }
 
 const (
-	StateFrontPage       = iota
+	StateFrontPage = iota
 	StateModeSelect
 	StateOriginSelect
 	StateAnimeTypeSelect
@@ -105,9 +103,12 @@ type renderRow struct {
 
 type Model struct {
 	state           int
+	prevState       int
+	hasPrevState    bool
 	terminalHeight  int
 	terminalWidth   int
 	err             error
+	statusMessage   string
 	isTVShow        bool
 	isAnime         bool
 	textInput       textinput.Model
@@ -121,22 +122,23 @@ type Model struct {
 	imgDexter       image.Image
 	imgAsian        image.Image
 
-	cinemetaMovies []prowlarr.CinemetaMovie
-	tvShows        []prowlarr.TVMazeShow
-	tvSeasons      []prowlarr.TVMazeSeason
-	tvEpisodes       []prowlarr.TVMazeEpisode
-	tvFiles          []string
-	tvRawFiles       []string
-	tvFileSearch     string
-	selectedShow     string
-	selectedSeason   int
-	selectedSeasonID int
-	selectedMagnet   string
-	groups         []prowlarr.IndexerGroup
-	totalMovies    int
-	qualityFilter  string
-	pendingSearch  int
-	finishCounter  int
+	cinemetaMovies     []prowlarr.CinemetaMovie
+	selectedMovieTitle string
+	tvShows            []prowlarr.TVMazeShow
+	tvSeasons          []prowlarr.TVMazeSeason
+	tvEpisodes         []prowlarr.TVMazeEpisode
+	tvFiles            []string
+	tvRawFiles         []string
+	tvFileSearch       string
+	selectedShow       string
+	selectedSeason     int
+	selectedSeasonID   int
+	selectedMagnet     string
+	groups             []prowlarr.IndexerGroup
+	totalMovies        int
+	qualityFilter      string
+	pendingSearch      int
+	finishCounter      int
 
 	animeList         []prowlarr.JikanAnime
 	selectedAnime     prowlarr.JikanAnime
@@ -152,6 +154,13 @@ type Model struct {
 	asianEpisodes     []player.AsianEpisode
 	selectedAsianShow player.AsianShow
 	asianWatchURL     string
+
+	returnStateAfterPlayback int
+	hasReturnState           bool
+	cachedResume             *config.ResumeState
+	resumeLoaded             bool
+	cachedCacheBytes         int64
+	cacheSizeLoaded          bool
 
 	setupInput     textinput.Model
 	loadingSpinner spinner.Model
@@ -169,6 +178,19 @@ type Model struct {
 	installErr      error
 	installComplete bool
 	installChan     chan string
+}
+
+func (m *Model) refreshCachedState() {
+	if rs, err := config.LoadResumeState(); err == nil && rs != nil && rs.Target != "" {
+		m.cachedResume = rs
+	} else {
+		m.cachedResume = nil
+	}
+	m.resumeLoaded = true
+
+	sz, _ := config.GetTorrentCacheSize()
+	m.cachedCacheBytes = sz
+	m.cacheSizeLoaded = true
 }
 
 func (m Model) Init() tea.Cmd {

@@ -285,6 +285,7 @@ func StartFlareSolverr(onProgress func(string)) error {
 	}
 
 	cmd := exec.Command(exe)
+	ConfigureBackgroundProcess(cmd)
 	cmd.Stdout = io.Discard
 	cmd.Stderr = io.Discard
 	cmd.Env = append(os.Environ(), "LOG_LEVEL=info", "PORT=8191")
@@ -312,9 +313,8 @@ func StartFlareSolverr(onProgress func(string)) error {
 func StopFlareSolverr() {
 	flareCmdMu.Lock()
 	defer flareCmdMu.Unlock()
-	if flareCmd != nil && flareCmd.Process != nil {
-		_ = flareCmd.Process.Kill()
-		_ = flareCmd.Wait()
+	if flareCmd != nil {
+		KillProcessTree(flareCmd)
 		flareCmd = nil
 	}
 }

@@ -1,15 +1,18 @@
 package player
 
 import (
+	"context"
 	"encoding/json"
 	"fmt"
 	"io"
 	"net/http"
 	"strings"
+	"sync"
 	"time"
 	"unicode"
 
 	"bubble-stream/internal/prowlarr"
+	"bubble-stream/internal/sysutil"
 
 	tea "github.com/charmbracelet/bubbletea"
 	"github.com/go-rod/rod"
@@ -106,7 +109,7 @@ func FetchAsianShowsCmd(query string, isTVShow bool) tea.Cmd {
 		}
 
 		var shows []AsianShow
-		
+
 		queryWords := strings.Fields(strings.ToLower(query))
 
 		for _, res := range searchRes {
@@ -118,7 +121,7 @@ func FetchAsianShowsCmd(query string, isTVShow bool) tea.Cmd {
 					break
 				}
 			}
-			
+
 			if !matched {
 				continue
 			}
@@ -136,7 +139,7 @@ func FetchAsianShowsCmd(query string, isTVShow bool) tea.Cmd {
 				Title: res.Title,
 				Type:  showType,
 				ID:    fmt.Sprintf("%d", res.ID),
-				Link:  fmt.Sprintf("%d", res.ID), // Passing ID in link field for convenience
+				Link:  fmt.Sprintf("%d", res.ID),
 			})
 		}
 
@@ -168,8 +171,6 @@ func FetchAsianEpisodesCmd(show AsianShow) tea.Cmd {
 		}
 
 		var episodes []AsianEpisode
-		// In Kisskh, episodes are usually sorted latest first, so let's check
-		// To show Episode 1 first, we might want to iterate in reverse or just depend on what API returns.
 		// API returns descending (ep 16 ... ep 1)
 		for i := len(dramaRes.Episodes) - 1; i >= 0; i-- {
 			ep := dramaRes.Episodes[i]
@@ -178,6 +179,14 @@ func FetchAsianEpisodesCmd(show AsianShow) tea.Cmd {
 				Title: titleStr,
 				Link:  fmt.Sprintf("https://kisskh.do/Drama/%s/Episode-%g?id=%s&ep=%d", cleanSlug(show.Title), ep.Number, show.ID, ep.ID),
 			})
+		}
+
+		if show.Type == "movie" && len(episodes) == 1 {
+			return AsianEpisodesMsg{
+				Type:     "movie",
+				Eps:      episodes,
+				WatchURL: episodes[0].Link,
+			}
 		}
 
 		return AsianEpisodesMsg{
@@ -190,81 +199,115 @@ func FetchAsianEpisodesCmd(show AsianShow) tea.Cmd {
 func FetchAsianStreamCmd(watchURL string) tea.Cmd {
 	return func() tea.Msg {
 		l := launcher.New().Leakless(false).Headless(true)
-		if bin, has := launcher.LookPath(); has {
+		if bin, has := sysutil.FindBrowserExecutable(); has {
+			l = l.Bin(bin)
+		} else if bin, has := launcher.LookPath(); has {
 			l = l.Bin(bin)
 		}
 		u, err := l.Launch()
 		if err != nil {
 			return prowlarr.ErrMsg{Err: fmt.Errorf("failed to launch browser: %v", err)}
 		}
-		browser := rod.New().ControlURL(u).MustConnect()
-		defer browser.MustClose()
 
-		page := stealth.MustPage(browser)
+		browser := rod.New().ControlURL(u)
+		if err := browser.Connect(); err != nil {
+			return prowlarr.ErrMsg{Err: fmt.Errorf("failed to connect to browser: %v", err)}
+		}
+		defer func() { _ = browser.Close() }()
 
+		ctx, cancel := context.WithTimeout(context.Background(), 35*time.Second)
+		defer cancel()
+
+		page, err := stealth.Page(browser)
+		if err != nil {
+			return prowlarr.ErrMsg{Err: fmt.Errorf("failed to open stealth page: %v", err)}
+		}
+		page = page.Context(ctx)
+
+		var mu sync.Mutex
 		videoUrl := ""
 		subUrl := ""
 
 		router := page.HijackRequests()
-		defer router.MustStop()
+		defer func() { _ = router.Stop() }()
 
-		router.MustAdd("*/api/DramaList/Episode/*", func(ctx *rod.Hijack) {
-			_ = ctx.LoadResponse(http.DefaultClient, true)
+		if err := router.Add("*/api/DramaList/Episode/*", "", func(hCtx *rod.Hijack) {
+			_ = hCtx.LoadResponse(http.DefaultClient, true)
 
 			var epData struct {
 				Video string `json:"Video"`
 			}
-
-			bodyStr := ctx.Response.Body()
+			bodyStr := hCtx.Response.Body()
 			if len(bodyStr) > 0 {
 				if err := json.Unmarshal([]byte(bodyStr), &epData); err == nil && epData.Video != "" {
+					mu.Lock()
 					videoUrl = epData.Video
+					mu.Unlock()
 				}
 			}
-		})
+		}); err != nil {
+			return prowlarr.ErrMsg{Err: fmt.Errorf("failed to attach episode interceptor: %v", err)}
+		}
 
-		router.MustAdd("*/api/Sub/*", func(ctx *rod.Hijack) {
-			_ = ctx.LoadResponse(http.DefaultClient, true)
+		if err := router.Add("*/api/Sub/*", "", func(hCtx *rod.Hijack) {
+			_ = hCtx.LoadResponse(http.DefaultClient, true)
 
 			type SubItem struct {
 				Src  string `json:"src"`
 				Land string `json:"land"`
 			}
 			var subData []SubItem
-
-			bodyStr := ctx.Response.Body()
+			bodyStr := hCtx.Response.Body()
 			if len(bodyStr) > 0 {
 				if err := json.Unmarshal([]byte(bodyStr), &subData); err == nil {
 					for _, sub := range subData {
 						if sub.Land == "en" || strings.EqualFold(sub.Land, "English") {
+							mu.Lock()
 							subUrl = sub.Src
+							mu.Unlock()
 							break
 						}
 					}
 				}
 			}
-		})
+		}); err != nil {
+			return prowlarr.ErrMsg{Err: fmt.Errorf("failed to attach subtitle interceptor: %v", err)}
+		}
 
 		go router.Run()
 
-		page.MustNavigate(watchURL)
+		if err := page.Navigate(watchURL); err != nil {
+			return prowlarr.ErrMsg{Err: fmt.Errorf("failed to load drama page: %v", err)}
+		}
 
 		// Wait dynamically for up to 30 seconds for the API calls to complete
 		for i := 0; i < 30; i++ {
-			if videoUrl != "" && subUrl != "" {
-				break // Got both!
+			mu.Lock()
+			gotVideo, gotSub := videoUrl != "", subUrl != ""
+			mu.Unlock()
+			if gotVideo && gotSub {
+				break
 			}
-			time.Sleep(1 * time.Second)
+			select {
+			case <-ctx.Done():
+				break
+			case <-time.After(1 * time.Second):
+			}
 		}
 
-		if videoUrl == "" {
+		mu.Lock()
+		finalVideo := videoUrl
+		finalSub := subUrl
+		mu.Unlock()
+
+		if finalVideo == "" {
 			return prowlarr.ErrMsg{Err: fmt.Errorf("failed to extract video URL")}
 		}
 
 		return AsianStreamMsg{
-			StreamURL:   videoUrl,
+			StreamURL:   finalVideo,
 			Referer:     "https://kisskh.do/",
-			SubtitleURL: subUrl,
+			SubtitleURL: finalSub,
 		}
 	}
 }

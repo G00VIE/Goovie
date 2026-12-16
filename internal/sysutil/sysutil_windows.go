@@ -4,7 +4,9 @@
 package sysutil
 
 import (
+	"io"
 	"os/exec"
+	"strconv"
 	"syscall"
 )
 
@@ -23,5 +25,30 @@ func HideConsoleWindow(cmd *exec.Cmd) {
 	}
 	cmd.SysProcAttr.HideWindow = true
 	cmd.SysProcAttr.CreationFlags |= 0x08000000 // CREATE_NO_WINDOW
+}
+
+// ConfigureBackgroundProcess hides any spawned console window on Windows.
+func ConfigureBackgroundProcess(cmd *exec.Cmd) {
+	if cmd == nil {
+		return
+	}
+	HideConsoleWindow(cmd)
+}
+
+// KillProcessTree terminates a started process and its child tree on Windows.
+func KillProcessTree(cmd *exec.Cmd) {
+	if cmd == nil || cmd.Process == nil {
+		return
+	}
+	pid := cmd.Process.Pid
+	if pid > 0 {
+		killCmd := exec.Command("taskkill", "/F", "/T", "/PID", strconv.Itoa(pid))
+		HideConsoleWindow(killCmd)
+		killCmd.Stdout = io.Discard
+		killCmd.Stderr = io.Discard
+		_ = killCmd.Run()
+	}
+	_ = cmd.Process.Kill()
+	_ = cmd.Wait()
 }
 

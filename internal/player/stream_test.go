@@ -565,8 +565,11 @@ func TestBuildMpvArgs_CachingAndFlags(t *testing.T) {
 	if !strings.Contains(joined, "--cache-pause=yes") {
 		t.Errorf("expected --cache-pause=yes, got: %s", joined)
 	}
-	if !strings.Contains(joined, "--cache-pause-wait=15") {
-		t.Errorf("expected --cache-pause-wait=15, got: %s", joined)
+	if !strings.Contains(joined, "--cache-pause-wait=4") {
+		t.Errorf("expected --cache-pause-wait=4, got: %s", joined)
+	}
+	if !strings.Contains(joined, "--stream-lavf-o=reconnect=1") {
+		t.Errorf("expected reconnect lavf flag, got: %s", joined)
 	}
 	if !strings.Contains(joined, "--save-position-on-quit=yes") {
 		t.Errorf("expected --save-position-on-quit=yes, got: %s", joined)
@@ -591,6 +594,34 @@ func TestBuildMpvArgsWithResume_IncludesStartAndPosFile(t *testing.T) {
 	}
 	if !strings.Contains(joined, "goovie-pos_file=") {
 		t.Errorf("expected goovie-pos_file in script-opts, got args: %s", joined)
+	}
+}
+
+func TestBuildMpvArgsWithResume_WaylandFlagsGating(t *testing.T) {
+	t.Setenv("WAYLAND_DISPLAY", "wayland-1")
+	t.Setenv("XDG_SESSION_TYPE", "wayland")
+
+	args := BuildMpvArgsWithResume("http://example.com/stream.m3u8", 256, "", "", 0)
+	joined := strings.Join(args, " ")
+
+	if isLinuxWayland() {
+		if !strings.Contains(joined, "--wayland-content-type=none") {
+			t.Errorf("expected --wayland-content-type=none on Linux Wayland, got: %s", joined)
+		}
+		if !strings.Contains(joined, "--wayland-internal-vsync=no") {
+			t.Errorf("expected --wayland-internal-vsync=no on Linux Wayland, got: %s", joined)
+		}
+	} else {
+		if strings.Contains(joined, "--wayland-content-type") {
+			t.Errorf("Wayland flags must NOT be added on non-Linux platforms, got: %s", joined)
+		}
+	}
+
+	t.Setenv("WAYLAND_DISPLAY", "")
+	t.Setenv("XDG_SESSION_TYPE", "x11")
+	x11Args := strings.Join(BuildMpvArgsWithResume("http://example.com/stream.m3u8", 256, "", "", 0), " ")
+	if strings.Contains(x11Args, "--wayland-content-type") {
+		t.Errorf("Wayland flags must NOT be added on X11, got: %s", x11Args)
 	}
 }
 

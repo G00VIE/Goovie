@@ -14,13 +14,13 @@ Zero Node.js. Zero WebTorrent CLI bloat. Pure compiled Go power.
 
 ## Features That Slap
 
-- **Pure Go BitTorrent Engine**: Built-in sequential torrent streaming powered by `anacrolix/torrent`. Starts playback within seconds using sequential piece prioritization, aggressive peer unchoking, and multi-tracker announcements.
-- **Universal Netflix-Style Skip Intro / Outro**: On-screen prompts (`[S] Skip Intro`) or automated skipping powered by multi-tier intelligence: AniSkip API timestamps, MKV/MP4 embedded chapters, unnamed chapter heuristics, and an +85s smart jump fallback with instant undo (`[U]` / `[Backspace]`). Zero crashes, even on un-tagged files.
-- **Configurable Download Cache Buffer**: Choose your buffer cushion in settings: 150 MB (~9 min), 256 MB (~16 min default), 512 MB (~32 min), or 1024 MB (full episode buffer). BitTorrent readahead and MPV demuxer cache are fully synchronized.
-- **Slow-Connection Anti-Stutter Suite**: Designed for unreliable or low-bandwidth networks. MPV automatically pauses on buffer underruns with a 15-second recharge window (`--cache-pause-wait=15`) and displays a live buffering HUD instead of audio-glitching micro-freezes.
-- **Persistent Torrent Cache across Reboots**: Accidental terminal close or sudden laptop shutdown? Downloaded chunks are safely preserved in `~/.goovie/torrent_cache/`. Re-opening the episode resumes instantly without re-downloading. Progressive LRU pruning automatically manages a 10 GB disk quota, and cache can be cleared on demand (`[x]`).
-- **Continue Watching (Pick Up Where You Left Off)**: Tracks playback timestamps in real-time (every 5 seconds, upon pause, and on shutdown). The home screen prominently displays your active session with a 1-key instant resume shortcut (`[c]`) straight to the exact second.
-- **Watch History & Binge Progression**: Displays watched checkmarks (`[✓]`) in episode navigation and automatically advances the selection cursor to the next episode upon completion.
+- **Pure Go BitTorrent Engine**: Built-in sequential torrent streaming powered by `anacrolix/torrent`. Starts playback within seconds using sequential piece prioritization, background sequential prefetching, aggressive peer unchoking, and multi-tracker announcements.
+- **Universal Netflix-Style Skip Intro / Outro**: On-screen prompts (`[S] Skip Intro`) or automated skipping powered by multi-tier intelligence: AniSkip API timestamps (with AniList `idMal` resolution), MKV/MP4 embedded chapters, unnamed chapter heuristics, and an +85s smart jump fallback with instant undo (`[U]` / `[Backspace]`). Zero crashes, even on un-tagged files.
+- **Configurable Download Cache Buffer**: Choose your buffer cushion in settings: 150 MB (~9 min), 256 MB (~16 min default), 512 MB (~32 min), or 1024 MB (full episode buffer). BitTorrent sequential readahead and MPV demuxer cache stay synchronized even while paused or backgrounded.
+- **Anti-Stutter, Reconnect & Wayland/Hyprland Suite**: MPV uses a responsive 4-second recharge window (`--cache-pause-wait=4`), automatic HTTP/stream reconnection (`--stream-lavf-o=reconnect=1,...`), and a live buffering HUD. On Linux Wayland/Hyprland, Goovie automatically enables Wayland-safe flags (`--wayland-content-type=none` and `--wayland-internal-vsync=no`, togglable via `[w]`) to prevent fullscreen blanking and workspace-switch cache stalls.
+- **Persistent Torrent Cache across Reboots**: Downloaded chunks are safely preserved in `~/.goovie/torrent_cache/` across restarts while metadata browsing runs in isolation so cached episodes stay intact. Configurable LRU disk quota (`2 GB`, `5 GB`, `10 GB` default, or `Clear on Exit` via `[l]`), plus 1-key manual cache clearing (`[x]`).
+- **Continue Watching (Pick Up Where You Left Off)**: Tracks playback timestamps in real-time (every 5 seconds, on seek/pause, and on shutdown). The home screen displays your active session with 1-key instant resume (`[c]`) or dismissal (`[d]`).
+- **Watch History & Binge Progression**: Automatically marks episodes watched (`[✓]`) after meaningful playback (`>= 75%` or `>= 5 min`) and positions your cursor on the next unwatched episode.
 - **Startup Health Check & Autonomous Setup**: Fresh PC? No problem. Goovie checks your setup on boot. Press `[ 1 ]` to auto-install MPV, Prowlarr, bypass browser login wizards, and auto-inject top indexers automatically.
 - **Zero-Setup Anime**: Powered by pure Go scrapers (AniList, Kitsu, and Anikoto). Works right out of the box with zero external indexers or torrent clients needed.
 - **Asian Drama & K-Drama Streaming**: Embedded headless Rod engine (runs right on your built-in Edge or Chrome) to scrape and stream drama episodes seamlessly.
@@ -82,17 +82,20 @@ Zero Node.js. Zero WebTorrent CLI bloat. Pure compiled Go power.
 
 | Keybinding | Action |
 | :--- | :--- |
-| `←` / `→` | Switch categories (Movies, TV Shows, Anime) |
-| `↑` / `↓` | Navigate list items and search results |
-| `[Enter]` | Confirm selection / Play stream |
+| `←` / `→` (or `h` / `l`) | Switch categories (Movies, TV Shows, Anime) |
+| `↑` / `↓` (or `j` / `k`) | Navigate list items and search results |
+| `[Enter]` | Confirm selection / Play stream / Dismiss error |
 | `[c]` / `[C]` | **Resume Playback / Continue Watching** (Home screen & Mode Select) • Cycle download cache buffer (in Setup & Health) |
+| `[d]` / `[D]` | **Dismiss Continue Watching** banner and clear saved resume timestamp (Home screen & Mode Select) |
 | `[s]` | Open **System Setup & Health** dashboard anytime from menus |
 | `[k]` / `[K]` | Toggle **Skip Intro Mode** (`Netflix Prompt` ➔ `Auto-Skip` ➔ `Off`) in Setup & Health |
 | `[r]` / `[R]` | Toggle **Auto-Resume** in Setup & Health |
+| `[l]` / `[L]` | Cycle **Disk Cache Limit** (`10 GB` ➔ `5 GB` ➔ `2 GB` ➔ `Clear on Exit`) in Setup & Health |
+| `[w]` / `[W]` | Toggle **Wayland/Hyprland Fix** (Linux) in Setup & Health |
 | `[x]` / `[X]` | **Clear Persistent Torrent Cache** in Setup & Health |
 | `0` - `9` | Instant episode jump (type `12` in season menu to jump directly to Episode 12) |
-| `[Backspace]` | Go back to previous screen |
-| `[Esc]` / `[q]` | Exit cleanly (closes active ports and listeners) |
+| `[Backspace]` / `[Esc]` | Go back to previous screen or cancel loading (`[Esc]` on Home screen exits) |
+| `[q]` / `[Ctrl+C]` | Exit cleanly (closes active player, proxies, and temp files) |
 
 ### In-Player (MPV) Video Controls
 
@@ -208,7 +211,7 @@ docker run -d \
 
 ## Building from Source
 
-Prerequisites: [Go 1.22+](https://golang.org/dl/)
+Prerequisites: [Go 1.25+](https://golang.org/dl/)
 
 ```bash
 # Clone the repository

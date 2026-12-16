@@ -140,7 +140,8 @@ func downloadAndExtractMPVWindows(onProgress func(string)) error {
 		return fmt.Errorf("bad status downloading MPV: %d", resp.StatusCode)
 	}
 
-	tempZip := filepath.Join(os.TempDir(), "mpv_portable.zip")
+	tempZip := filepath.Join(os.TempDir(), "goovie_mpv_portable.zip")
+	RegisterTempDir(tempZip)
 	out, err := os.Create(tempZip)
 	if err != nil {
 		return err
@@ -702,8 +703,9 @@ func ConfigureTopIndexers(apiKey string) error {
 
 				addResp, err := client.Do(addReq)
 				if err == nil {
-					defer addResp.Body.Close()
-					if addResp.StatusCode == http.StatusOK || addResp.StatusCode == http.StatusCreated {
+					addStatus := addResp.StatusCode
+					addResp.Body.Close()
+					if addStatus == http.StatusOK || addStatus == http.StatusCreated {
 						existingNames[target.name] = true
 						break
 					}
@@ -726,8 +728,9 @@ func ConfigureTopIndexers(apiKey string) error {
 
 				fbResp, err := client.Do(fbReq)
 				if err == nil {
-					defer fbResp.Body.Close()
-					if fbResp.StatusCode == http.StatusOK || fbResp.StatusCode == http.StatusCreated {
+					fbStatus := fbResp.StatusCode
+					fbResp.Body.Close()
+					if fbStatus == http.StatusOK || fbStatus == http.StatusCreated {
 						existingNames[target.name] = true
 					}
 				}
@@ -787,18 +790,22 @@ func AutoInstallDependencies(onProgress func(step string)) error {
 			cmd.Stderr = io.Discard
 			_ = cmd.Run()
 		default: // linux
-			onProgress("Installing Video Player (MPV) via package manager...")
-			var cmd *exec.Cmd
-			if _, err := exec.LookPath("dnf"); err == nil {
-				cmd = exec.Command("sudo", "dnf", "install", "-y", "mpv")
-			} else if _, err := exec.LookPath("pacman"); err == nil {
-				cmd = exec.Command("sudo", "pacman", "-S", "--noconfirm", "mpv")
+			onProgress("Checking package manager for MPV installation...")
+			if exec.Command("sudo", "-n", "true").Run() == nil {
+				var cmd *exec.Cmd
+				if _, err := exec.LookPath("dnf"); err == nil {
+					cmd = exec.Command("sudo", "-n", "dnf", "install", "-y", "mpv")
+				} else if _, err := exec.LookPath("pacman"); err == nil {
+					cmd = exec.Command("sudo", "-n", "pacman", "-S", "--noconfirm", "mpv")
+				} else {
+					cmd = exec.Command("sudo", "-n", "apt-get", "install", "-y", "mpv")
+				}
+				cmd.Stdout = io.Discard
+				cmd.Stderr = io.Discard
+				_ = cmd.Run()
 			} else {
-				cmd = exec.Command("sudo", "apt-get", "install", "-y", "mpv")
+				onProgress("MPV requires manual install on Linux (e.g. sudo pacman -S mpv / sudo apt install mpv)")
 			}
-			cmd.Stdout = io.Discard
-			cmd.Stderr = io.Discard
-			_ = cmd.Run()
 		}
 	}
 

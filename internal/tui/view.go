@@ -6,11 +6,13 @@ import (
 	"image/color"
 	"image/png"
 	"regexp"
+	"runtime"
 	"strconv"
 	"strings"
 
 	"bubble-stream/internal/assets"
 	"bubble-stream/internal/config"
+	"bubble-stream/internal/prowlarr"
 	"github.com/charmbracelet/lipgloss"
 	"github.com/disintegration/imaging"
 )
@@ -26,6 +28,14 @@ var (
 	errorStyle = lipgloss.NewStyle().
 			Foreground(lipgloss.Color("9")).
 			Align(lipgloss.Center)
+
+	selectedRowStyle = lipgloss.NewStyle().
+				Background(lipgloss.Color("255")).
+				Foreground(lipgloss.Color("16")).
+				Bold(true)
+
+	footerHintStyle = lipgloss.NewStyle().
+			Foreground(lipgloss.Color("241"))
 )
 
 func LoadPNG(filename string) (image.Image, error) {
@@ -37,10 +47,68 @@ func LoadPNG(filename string) (image.Image, error) {
 	return nil, err
 }
 
+func truncateRunes(s string, maxWidth int) string {
+	if maxWidth <= 0 {
+		return ""
+	}
+	if lipgloss.Width(s) <= maxWidth {
+		return s
+	}
+	runes := []rune(s)
+	if maxWidth <= 3 {
+		if len(runes) > maxWidth {
+			return string(runes[:maxWidth])
+		}
+		return s
+	}
+	var sb strings.Builder
+	for _, r := range runes {
+		cand := sb.String() + string(r)
+		if lipgloss.Width(cand) > maxWidth-3 {
+			break
+		}
+		sb.WriteRune(r)
+	}
+	return sb.String() + "..."
+}
+
+func padRightVisual(s string, targetWidth int) string {
+	truncated := truncateRunes(s, targetWidth)
+	w := lipgloss.Width(truncated)
+	if w < targetWidth {
+		return truncated + strings.Repeat(" ", targetWidth-w)
+	}
+	return truncated
+}
+
+func renderBoxHeader(rawTitle string, counter string) string {
+	spacedTitle := strings.Join(strings.Split(rawTitle, ""), " ")
+	visibleTitleLen := lipgloss.Width(spacedTitle) + 2
+
+	innerWidth := visibleTitleLen + 4
+	if innerWidth < 36 {
+		innerWidth = 36
+	}
+	leftPad := (innerWidth - visibleTitleLen) / 2
+	if leftPad < 1 {
+		leftPad = 1
+	}
+	rightPad := innerWidth - visibleTitleLen - leftPad
+	if rightPad < 0 {
+		rightPad = 0
+	}
+
+	paddedTitle := strings.Repeat(" ", leftPad) + spacedTitle + " _" + strings.Repeat(" ", rightPad)
+	topBorder := "    ┌" + strings.Repeat("─", innerWidth) + "┐"
+	headerText := fmt.Sprintf("    │%s│%s", paddedTitle, counter)
+	bottomBorder := "    └" + strings.Repeat("─", innerWidth) + "┘"
+	return fmt.Sprintf("\n%s\n%s\n%s\n\n", topBorder, headerText, bottomBorder)
+}
+
 func renderDatabaseMatchCamera(title string, items [][2]string, cursor int, searchStr string) string {
 	maxNameLen := 0
 	for _, item := range items {
-		l := len([]rune(item[0]))
+		l := lipgloss.Width(item[0])
 		if l > maxNameLen {
 			maxNameLen = l
 		}
@@ -51,17 +119,14 @@ func renderDatabaseMatchCamera(title string, items [][2]string, cursor int, sear
 	if maxNameLen < 20 {
 		maxNameLen = 20
 	}
-	// Add more space between name and release year divider
-	maxNameLen += 10
+	maxNameLen += 6
 
 	rawTitle := strings.ToUpper(title) + ":"
 	if searchStr != "" {
 		rawTitle += " " + searchStr
 	}
-	spacedTitle := strings.Join(strings.Split(rawTitle, ""), " ")
-	spacedTitle += " \033[5m_\033[0m"
-
-	visibleTitleLen := len([]rune(strings.Join(strings.Split(rawTitle, ""), " "))) + 2
+	spacedTitle := strings.Join(strings.Split(rawTitle, ""), " ") + " _"
+	visibleTitleLen := lipgloss.Width(spacedTitle)
 
 	innerWidth := 8 + maxNameLen
 	if innerWidth < visibleTitleLen+2 {
@@ -70,10 +135,17 @@ func renderDatabaseMatchCamera(title string, items [][2]string, cursor int, sear
 	}
 
 	leftTitlePad := innerWidth - visibleTitleLen
+	if leftTitlePad < 1 {
+		leftTitlePad = 1
+	}
 	paddedTitle := " " + spacedTitle + strings.Repeat(" ", leftTitlePad-1)
 
-	rightStrPlain := fmt.Sprintf("  %d / %d  ", cursor+1, len(items))
-	rightWidth := len(rightStrPlain)
+	curDisplay := 0
+	if len(items) > 0 {
+		curDisplay = cursor + 1
+	}
+	rightStrPlain := fmt.Sprintf("  %d / %d  ", curDisplay, len(items))
+	rightWidth := lipgloss.Width(rightStrPlain)
 
 	topBorder := "    ┌" + strings.Repeat("─", innerWidth) + "┬" + strings.Repeat("─", rightWidth) + "┐"
 	headerText := fmt.Sprintf("    │%s│%s│", paddedTitle, rightStrPlain)
@@ -97,24 +169,17 @@ func renderDatabaseMatchCamera(title string, items [][2]string, cursor int, sear
 
 	for i := start; i < end; i++ {
 		isTarget := (i == cursor)
-		name := items[i][0]
+		name := padRightVisual(items[i][0], maxNameLen)
 		details := items[i][1]
-
-		if len([]rune(name)) > maxNameLen {
-			name = string([]rune(name)[:maxNameLen-3]) + "..."
-		} else {
-			namePad := maxNameLen - len([]rune(name))
-			name += strings.Repeat(" ", namePad)
-		}
-		
 		displayRow := fmt.Sprintf("%2d  %s   │   %s", i+1, name, details)
 
 		if isTarget {
-			s += fmt.Sprintf("  \033[30;47m  \033[5m●\033[0;30;47m %s  \033[0m\n", displayRow)
+			s += "  " + selectedRowStyle.Render("  ● "+displayRow+"  ") + "\n"
 		} else {
 			s += fmt.Sprintf("      %s\n", displayRow)
 		}
 	}
+	s += "\n" + footerHintStyle.Render("    [↑/↓ or j/k] Select • [0-9] Jump • [Enter] Choose • [Backspace/Esc] Back") + "\n"
 	return s
 }
 
@@ -180,7 +245,6 @@ func renderImageToLines(img image.Image, wCells int, selected bool) []string {
 					c := dst.At(x+dx, y+dy)
 					_, _, _, a := c.RGBA()
 
-					// Ignore fully transparent pixels
 					if a == 0 {
 						continue
 					}
@@ -279,13 +343,13 @@ func renderMenuCamera(items []string, cursor int, termHeight int, title string) 
 	}
 
 	for i := start; i < end; i++ {
-		cursorStr := "  "
 		if i == cursor {
-			cursorStr = "> "
+			s += "  " + selectedRowStyle.Render(" > "+items[i]+" ") + "\n"
+		} else {
+			s += fmt.Sprintf("    %s\n", items[i])
 		}
-		s += fmt.Sprintf("  %s%s\n", cursorStr, items[i])
 	}
-	s += "\n  [Up/Down] Select • [Enter] Continue • [Esc] Quit\n"
+	s += "\n  " + footerHintStyle.Render("[↑/↓ or j/k] Select • [Enter] Continue • [Backspace/Esc] Back") + "\n"
 	return s
 }
 
@@ -324,7 +388,7 @@ func renderProgressBar(pct int, barWidth int) string {
 	if pct > 100 {
 		pct = 100
 	}
-	innerWidth := barWidth - 7 // Room for " 100%"
+	innerWidth := barWidth - 7
 	if innerWidth < 8 {
 		innerWidth = 8
 	}
@@ -339,6 +403,16 @@ func renderProgressBar(pct int, barWidth int) string {
 	emptyStr := strings.Repeat("░", empty)
 
 	return fmt.Sprintf("[%s%s] %s", filledStyle.Render(filledStr), emptyStyle.Render(emptyStr), pctStyle.Render(fmt.Sprintf("%3d%%", pct)))
+}
+
+func getResumeStateForView(m Model) *config.ResumeState {
+	if m.resumeLoaded {
+		return m.cachedResume
+	}
+	if rs, err := config.LoadResumeState(); err == nil && rs != nil && rs.Title != "" && rs.Target != "" {
+		return rs
+	}
+	return nil
 }
 
 func renderSystemHealthCheck(m Model) string {
@@ -363,7 +437,6 @@ func renderSystemHealthCheck(m Model) string {
 	actionStyle := lipgloss.NewStyle().Foreground(lipgloss.Color("120")).Bold(true)
 	keyStyle := lipgloss.NewStyle().Foreground(lipgloss.Color("228")).Bold(true)
 
-	// Status rows
 	var mpvRow string
 	if m.health.HasMPV {
 		mpvRow = fmt.Sprintf("  %s  MPV Video Player", okBadge)
@@ -394,7 +467,6 @@ func renderSystemHealthCheck(m Model) string {
 
 	animeRow := fmt.Sprintf("  %s  Pure Go Anime Scraper (AniList / Kitsu / Anikoto)", builtinBadge)
 
-	// Summary box
 	var summaryText string
 	if m.health.AllReady() {
 		summaryText = lipgloss.NewStyle().Foreground(lipgloss.Color("10")).Bold(true).Render("  ✓ All components installed! Full access to Movies, TV Shows, Anime & K-Drama.")
@@ -412,7 +484,6 @@ func renderSystemHealthCheck(m Model) string {
 		summaryText = warnStyle.Render("  Current Limitations:\n  " + strings.Join(limitations, "\n  "))
 	}
 
-	// Action 2 text
 	var opt2Text string
 	switch {
 	case m.health.AllReady():
@@ -483,11 +554,29 @@ func renderSystemHealthCheck(m Model) string {
 		resumeView += dimStyle.Render("[ Enabled ] ") + lipgloss.NewStyle().Foreground(lipgloss.Color("9")).Bold(true).Render("[✓ Disabled]")
 	}
 
-	cacheSize, _ := config.GetTorrentCacheSize()
+	activeLimit := config.GetCacheLimitGB()
+	limitView := fmt.Sprintf("  %s %s: ",
+		keyStyle.Render("[ l ]"), actionStyle.Render("Disk Cache Limit     "))
+	for _, gb := range config.CacheLimitOptions {
+		label := fmt.Sprintf("%d GB", gb)
+		if gb == 0 {
+			label = "Clear on Exit"
+		}
+		if gb == activeLimit {
+			limitView += lipgloss.NewStyle().Foreground(lipgloss.Color("10")).Bold(true).Render(fmt.Sprintf("[✓ %s] ", label))
+		} else {
+			limitView += dimStyle.Render(fmt.Sprintf("[ %s ] ", label))
+		}
+	}
+
+	cacheSize := m.cachedCacheBytes
+	if !m.cacheSizeLoaded {
+		cacheSize, _ = config.GetTorrentCacheSize()
+	}
 	clearCacheView := fmt.Sprintf("  %s %s: %s",
 		keyStyle.Render("[ x ]"), actionStyle.Render("Clear Torrent Cache  "), dimStyle.Render(fmt.Sprintf("%s cached on disk", config.FormatBytes(cacheSize))))
 
-	content := lipgloss.JoinVertical(lipgloss.Left,
+	rows := []string{
 		titleStyle.Render("  ═══════════════════ GOOVIE SYSTEM SETUP & HEALTH ═══════════════════"),
 		"",
 		mpvRow,
@@ -511,9 +600,27 @@ func renderSystemHealthCheck(m Model) string {
 		cacheOptionsView,
 		skipOptionsView,
 		resumeView,
-		clearCacheView,
-		"",
-	)
+		limitView,
+	}
+
+	if runtime.GOOS == "linux" {
+		waylandView := fmt.Sprintf("  %s %s: ",
+			keyStyle.Render("[ w ]"), actionStyle.Render("Wayland/Hyprland Fix "))
+		if config.IsWaylandCompatEnabled() {
+			waylandView += lipgloss.NewStyle().Foreground(lipgloss.Color("10")).Bold(true).Render("[✓ Enabled] ") + dimStyle.Render("[ Disabled ]")
+		} else {
+			waylandView += dimStyle.Render("[ Enabled ] ") + lipgloss.NewStyle().Foreground(lipgloss.Color("9")).Bold(true).Render("[✓ Disabled]")
+		}
+		rows = append(rows, waylandView)
+	}
+
+	rows = append(rows, clearCacheView)
+	if m.statusMessage != "" {
+		rows = append(rows, "", lipgloss.NewStyle().Foreground(lipgloss.Color("120")).Bold(true).Render("  "+m.statusMessage))
+	}
+	rows = append(rows, "")
+
+	content := lipgloss.JoinVertical(lipgloss.Left, rows...)
 
 	cardLines := strings.Count(content, "\n") + 1
 	vAlign := lipgloss.Center
@@ -606,12 +713,26 @@ func renderInstallingDependencies(m Model) string {
 }
 
 func (m Model) View() string {
-	if m.err != nil {
-		return fmt.Sprintf("\n  ❌ Error: %v\n\n  Press [Esc] to exit.", m.err)
+	width := m.terminalWidth
+	if width == 0 {
+		width = 80
 	}
 	termHeight := m.terminalHeight
 	if termHeight == 0 {
 		termHeight = 24
+	}
+
+	if m.err != nil {
+		errBox := lipgloss.NewStyle().
+			Border(lipgloss.RoundedBorder()).
+			BorderForeground(lipgloss.Color("9")).
+			Padding(1, 3).
+			Width(minInt(width-4, 76)).
+			Render(fmt.Sprintf("❌ Error: %v\n\n%s",
+				m.err,
+				footerHintStyle.Render("[Enter / Backspace / Esc] Go Back  •  [q / Ctrl+C] Quit"),
+			))
+		return lipgloss.Place(width, termHeight, lipgloss.Center, lipgloss.Center, errBox)
 	}
 
 	switch m.state {
@@ -622,44 +743,28 @@ func (m Model) View() string {
 		return renderInstallingDependencies(m)
 
 	case StateCheckingAPIKey:
-		width := m.terminalWidth
-		if width == 0 {
-			width = 80
-		}
 		spinnerView := m.loadingSpinner.View()
 		msg := lipgloss.NewStyle().Align(lipgloss.Center).Foreground(lipgloss.Color("99")).Render(m.loadingPhrase)
 		finalUI := lipgloss.JoinVertical(lipgloss.Center, spinnerView, msg)
 		return lipgloss.Place(width, termHeight, lipgloss.Center, lipgloss.Center, finalUI)
 
 	case StateSetupAPIKey:
-		width := m.terminalWidth
-		if width == 0 {
-			width = 80
-		}
 		title := lipgloss.NewStyle().Align(lipgloss.Center).Foreground(lipgloss.Color("99")).Bold(true).Render("Prowlarr API Key Not Found")
 		subtitle := lipgloss.NewStyle().Align(lipgloss.Center).Render("Please enter your Prowlarr API Key to continue:")
 		inputView := lipgloss.NewStyle().Align(lipgloss.Center).Render(m.setupInput.View())
-		
+
 		finalUI := lipgloss.JoinVertical(lipgloss.Center, title, "\n", subtitle, "\n", inputView, "\n", "[Enter] to continue • [Esc] to quit")
 		return lipgloss.Place(width, termHeight, lipgloss.Center, lipgloss.Center, finalUI)
 
 	case StateLoadingTorrent:
-		width := m.terminalWidth
-		if width == 0 {
-			width = 80
-		}
 		spinnerView := m.loadingSpinner.View()
 		loadingText := lipgloss.NewStyle().Foreground(lipgloss.Color("99")).Render(m.loadingPhrase)
-		
-		finalUI := lipgloss.JoinVertical(lipgloss.Center, spinnerView, loadingText)
+		hint := footerHintStyle.Render("[Esc / Backspace] Cancel playback")
+
+		finalUI := lipgloss.JoinVertical(lipgloss.Center, spinnerView, loadingText, "\n", hint)
 		return lipgloss.Place(width, termHeight, lipgloss.Center, lipgloss.Center, finalUI)
 
 	case StateFrontPage:
-		width := m.terminalWidth
-		if width == 0 {
-			width = 80
-		}
-
 		if width < 30 || termHeight < 15 {
 			return lipgloss.Place(width, termHeight, lipgloss.Center, lipgloss.Center, errorStyle.Render("Terminal too small. Please enlarge."))
 		}
@@ -667,15 +772,14 @@ func (m Model) View() string {
 		subtitleStyle := lipgloss.NewStyle().Align(lipgloss.Center)
 		enterInst := subtitleStyle.Render("[ ENTER ] to continue")
 		setupInst := subtitleStyle.Render("[ S ] Setup & System Health")
-		backInst := subtitleStyle.Render("[ BACKSPACE ] to go back")
-		escInst := subtitleStyle.Render("[ ESC ] to exit")
+		escInst := subtitleStyle.Render("[ ESC / Q ] to exit")
 
 		items := []string{
 			m.cachedFrontTitle,
 			"\n\n",
 		}
 
-		if resumeState, err := config.LoadResumeState(); err == nil && resumeState != nil && resumeState.Title != "" && resumeState.Target != "" {
+		if resumeState := getResumeStateForView(m); resumeState != nil {
 			resumeTitle := resumeState.Title
 			if resumeState.Season > 0 && resumeState.Episode > 0 {
 				resumeTitle = fmt.Sprintf("%s S%02dE%02d", resumeState.Title, resumeState.Season, resumeState.Episode)
@@ -699,10 +803,11 @@ func (m Model) View() string {
 				BorderForeground(lipgloss.Color("120")).
 				Padding(0, 2).
 				Align(lipgloss.Center).
-				Render(fmt.Sprintf("▶ CONTINUE WATCHING: %s%s\n%s",
+				Render(fmt.Sprintf("▶ CONTINUE WATCHING: %s%s\n%s  •  %s",
 					lipgloss.NewStyle().Foreground(lipgloss.Color("228")).Bold(true).Render(resumeTitle),
 					lipgloss.NewStyle().Foreground(lipgloss.Color("244")).Render(timeStr),
-					lipgloss.NewStyle().Foreground(lipgloss.Color("10")).Bold(true).Render("Press [ C ] to Resume Playback")))
+					lipgloss.NewStyle().Foreground(lipgloss.Color("10")).Bold(true).Render("Press [ C ] to Resume"),
+					footerHintStyle.Render("[ D ] Dismiss")))
 			items = append(items, resumeBox, "\n\n")
 		}
 
@@ -710,8 +815,6 @@ func (m Model) View() string {
 			enterInst,
 			"\n",
 			setupInst,
-			"\n",
-			backInst,
 			"\n",
 			escInst,
 		)
@@ -728,11 +831,6 @@ func (m Model) View() string {
 		return lipgloss.Place(width, termHeight, lipgloss.Center, vAlign, finalUI)
 
 	case StateModeSelect:
-		width := m.terminalWidth
-		if width == 0 {
-			width = 80
-		}
-
 		if width < 30 || termHeight < 15 {
 			return lipgloss.Place(width, termHeight, lipgloss.Center, lipgloss.Center, errorStyle.Render("Terminal too small. Please enlarge."))
 		}
@@ -767,12 +865,11 @@ func (m Model) View() string {
 			cardsBlock = lipgloss.JoinHorizontal(lipgloss.Top, movieCard, spacingPad, tvCard, spacingPad, animeCard)
 		}
 
-		footerStyle := lipgloss.NewStyle().Foreground(lipgloss.Color("241")).Align(lipgloss.Center)
-		footerText := "[← / →] Select • [Enter] Choose • [s] Setup / Health • [q] Quit"
-		if resumeState, err := config.LoadResumeState(); err == nil && resumeState != nil && resumeState.Target != "" {
+		footerText := "[←/→ or h/l] Select • [Enter] Choose • [s] Setup • [Esc] Back • [q] Quit"
+		if getResumeStateForView(m) != nil {
 			footerText = "[c] Resume • " + footerText
 		}
-		footer := footerStyle.Render(footerText)
+		footer := footerHintStyle.Copy().Align(lipgloss.Center).Render(footerText)
 
 		titleBlock := m.cachedTitle
 		if termHeight < 22 {
@@ -797,75 +894,35 @@ func (m Model) View() string {
 		if cardLines >= termHeight-1 {
 			vAlign = lipgloss.Top
 		}
-
 		return lipgloss.Place(width, termHeight, lipgloss.Center, vAlign, finalUI)
-	case StateOriginSelect:
-		width := m.terminalWidth
-		if width == 0 {
-			width = 80
-		}
 
-		rawName := "SELECT CONTENT TYPE"
-		spacedName := strings.Join(strings.Split(rawName, ""), " ")
-		
-		contentLen := len([]rune(spacedName))
-		boxWidth := contentLen + 4
-		if boxWidth < 36 {
-			boxWidth = 36
-		}
-		padAmt := boxWidth - contentLen
-		leftPad := padAmt / 2
-		rightPad := padAmt - leftPad
-		
-		paddedName := strings.Repeat(" ", leftPad) + spacedName + strings.Repeat(" ", rightPad)
-		
-		topBorder := "    ┌" + strings.Repeat("─", boxWidth) + "┐"
-		headerText := fmt.Sprintf("    │%s│   %d/2", paddedName, m.cursor+1)
-		bottomBorder := "    └" + strings.Repeat("─", boxWidth) + "┘"
-		
-		boxBlock := fmt.Sprintf("\n%s\n%s\n%s\n\n\n", topBorder, headerText, bottomBorder)
-		
+	case StateOriginSelect:
+		boxBlock := renderBoxHeader("SELECT CONTENT TYPE", fmt.Sprintf("   %d/2", m.cursor+1))
 		opts := []string{"Western", "Asian"}
 		var optsUI string
 		for i, opt := range opts {
 			if i == m.cursor {
-				optsUI += fmt.Sprintf("      \033[47;30m • %s \033[0m\n", opt)
+				optsUI += "      " + selectedRowStyle.Render(" • "+opt+" ") + "\n"
 			} else {
 				optsUI += fmt.Sprintf("         %s \n", opt)
 			}
 		}
-		
+		optsUI += "\n" + footerHintStyle.Render("    [↑/↓ or j/k] Select • [Enter] Continue • [Backspace/Esc] Back") + "\n"
 		return boxBlock + optsUI
+
 	case StateAnimeTypeSelect:
-		rawName := "SELECT MEDIA TYPE"
-		spacedName := strings.Join(strings.Split(rawName, ""), " ")
-		
-		contentLen := len([]rune(spacedName))
-		boxWidth := contentLen + 4
-		if boxWidth < 36 {
-			boxWidth = 36
-		}
-		padAmt := boxWidth - contentLen
-		leftPad := padAmt / 2
-		rightPad := padAmt - leftPad
-		
-		paddedName := strings.Repeat(" ", leftPad) + spacedName + strings.Repeat(" ", rightPad)
-		
-		topBorder := "    ┌" + strings.Repeat("─", boxWidth) + "┐"
-		headerText := fmt.Sprintf("    │%s│   %d/%d", paddedName, m.cursor+1, len(config.AnimeTypeOptions))
-		bottomBorder := "    └" + strings.Repeat("─", boxWidth) + "┘"
-		
-		boxBlock := fmt.Sprintf("\n%s\n%s\n%s\n\n\n", topBorder, headerText, bottomBorder)
-		
+		boxBlock := renderBoxHeader("SELECT MEDIA TYPE", fmt.Sprintf("   %d/%d", m.cursor+1, len(config.AnimeTypeOptions)))
 		var optsUI string
 		for i, opt := range config.AnimeTypeOptions {
 			if i == m.cursor {
-				optsUI += fmt.Sprintf("      \033[47;30m • %s \033[0m\n", opt)
+				optsUI += "      " + selectedRowStyle.Render(" • "+opt+" ") + "\n"
 			} else {
 				optsUI += fmt.Sprintf("         %s \n", opt)
 			}
 		}
+		optsUI += "\n" + footerHintStyle.Render("    [↑/↓ or j/k] Select • [Enter] Continue • [Backspace/Esc] Back") + "\n"
 		return boxBlock + optsUI
+
 	case StateSearch:
 		modeStr := "MOVIE"
 		if m.isAnime {
@@ -873,30 +930,10 @@ func (m Model) View() string {
 		} else if m.isTVShow {
 			modeStr = "TV SHOW"
 		}
-
-		rawName := fmt.Sprintf("ENTER %s TITLE", modeStr)
-		spacedName := strings.Join(strings.Split(rawName, ""), " ")
-		
-		contentLen := len([]rune(spacedName))
-		boxWidth := contentLen + 4
-		if boxWidth < 36 {
-			boxWidth = 36
-		}
-		padAmt := boxWidth - contentLen
-		leftPad := padAmt / 2
-		rightPad := padAmt - leftPad
-		
-		paddedName := strings.Repeat(" ", leftPad) + spacedName + strings.Repeat(" ", rightPad)
-		
-		topBorder := "    ┌" + strings.Repeat("─", boxWidth) + "┐"
-		headerText := fmt.Sprintf("    │%s│", paddedName)
-		bottomBorder := "    └" + strings.Repeat("─", boxWidth) + "┘"
-		
-		boxBlock := fmt.Sprintf("%s\n%s\n%s", topBorder, headerText, bottomBorder)
-		
-		inputStr := fmt.Sprintf("      %s\033[5m_\033[0m", m.textInput.Value())
-
-		return fmt.Sprintf("\n%s\n\n%s\n", boxBlock, inputStr)
+		boxBlock := renderBoxHeader(fmt.Sprintf("ENTER %s TITLE", modeStr), "")
+		inputStr := fmt.Sprintf("      %s", m.textInput.View())
+		footer := footerHintStyle.Render("    [Enter] Search • [Esc] Back")
+		return fmt.Sprintf("%s%s\n\n%s\n", boxBlock, inputStr, footer)
 
 	case StateMovieSelect:
 		var items [][2]string
@@ -911,11 +948,10 @@ func (m Model) View() string {
 			items = append(items, [2]string{r.Name, year})
 		}
 		if len(items) == 0 {
-			return "\n  ❌ No database matches found on Cinemeta. Press [Esc] to quit."
+			return "\n  ❌ No database matches found on Cinemeta.\n\n  " + footerHintStyle.Render("[Backspace/Esc] Back")
 		}
 		return renderDatabaseMatchCamera("SELECT DATABASE MATCH", items, m.cursor, m.dbMatchSearch)
 
-	// Anime Path Views
 	case StateAnimeSelect:
 		var items [][2]string
 		for _, a := range m.animeList {
@@ -927,151 +963,91 @@ func (m Model) View() string {
 			items = append(items, [2]string{fmt.Sprintf("[%s] %s", a.Type, a.Title), details})
 		}
 		if len(items) == 0 {
-			return "\n  ❌ No database matches found on Jikan. Press [Esc] to quit."
+			return "\n  ❌ No database matches found on AniList/Kitsu.\n\n  " + footerHintStyle.Render("[Backspace/Esc] Back")
 		}
 		return renderDatabaseMatchCamera("SELECT DATABASE MATCH", items, m.cursor, m.dbMatchSearch)
+
 	case StateAnikotoShowSelect:
 		rawName := "SELECT PROVIDER RESULT :"
 		if len(m.dbMatchSearch) > 0 {
 			rawName += " " + m.dbMatchSearch
 		}
-		
-		spacedName := strings.Join(strings.Split(rawName, ""), " ")
-		
-		contentLen := len([]rune(spacedName)) + 2 // +2 for the blinking " _"
-		boxWidth := contentLen + 4
-		if boxWidth < 36 {
-			boxWidth = 36
+		cur := 0
+		if len(m.anikotoShows) > 0 {
+			cur = m.cursor + 1
 		}
-		padAmt := boxWidth - contentLen
-		leftPad := padAmt / 2
-		rightPad := padAmt - leftPad
-		
-		paddedName := strings.Repeat(" ", leftPad) + spacedName + " \033[5m_\033[0m" + strings.Repeat(" ", rightPad)
-		
-		topBorder := "    ┌" + strings.Repeat("─", boxWidth) + "┐"
-		headerText := fmt.Sprintf("    │%s│   %d/%d", paddedName, m.cursor+1, len(m.anikotoShows))
-		bottomBorder := "    └" + strings.Repeat("─", boxWidth) + "┘"
-		
-		boxBlock := fmt.Sprintf("\n%s\n%s\n%s\n\n\n", topBorder, headerText, bottomBorder)
-		
-		maxGlobalRows := termHeight - 8
+		boxBlock := renderBoxHeader(rawName, fmt.Sprintf("   %d/%d", cur, len(m.anikotoShows)))
+
+		maxGlobalRows := termHeight - 10
 		if maxGlobalRows < 5 {
 			maxGlobalRows = 5
 		}
-
-		start := m.cursor - (maxGlobalRows / 2)
-		if start < 0 {
-			start = 0
-		}
-		end := start + maxGlobalRows
-		if end > len(m.anikotoShows) {
-			end = len(m.anikotoShows)
-			start = end - maxGlobalRows
-			if start < 0 {
-				start = 0
-			}
-		}
+		start, end := visibleWindow(m.cursor, len(m.anikotoShows), maxGlobalRows)
 
 		var optsUI string
 		for i := start; i < end; i++ {
 			s := m.anikotoShows[i]
-			title := fmt.Sprintf("%d. %s", i+1, s.Title)
+			title := truncateRunes(fmt.Sprintf("%d. %s", i+1, s.Title), width-12)
 			if i == m.cursor {
-				optsUI += fmt.Sprintf("      \033[47;30m • %s \033[0m\n", title)
+				optsUI += "      " + selectedRowStyle.Render(" • "+title+" ") + "\n"
 			} else {
 				optsUI += fmt.Sprintf("         %s \n", title)
 			}
 		}
+		optsUI += "\n" + footerHintStyle.Render("    [↑/↓ or j/k] Select • [0-9] Jump • [Enter] Choose • [Backspace/Esc] Back") + "\n"
 		return boxBlock + optsUI
+
 	case StateAnikotoEpSelect:
 		rawName := "SELECT EPISODE NUMBER :"
 		if len(m.dbMatchSearch) > 0 {
 			rawName += " " + m.dbMatchSearch
 		}
-		
-		spacedName := strings.Join(strings.Split(rawName, ""), " ")
-		
-		contentLen := len([]rune(spacedName)) + 2 // +2 for the blinking " _"
-		boxWidth := contentLen + 4
-		if boxWidth < 36 {
-			boxWidth = 36
+		cur := 0
+		if len(m.anikotoEpisodes) > 0 {
+			cur = m.cursor + 1
 		}
-		padAmt := boxWidth - contentLen
-		leftPad := padAmt / 2
-		rightPad := padAmt - leftPad
-		
-		paddedName := strings.Repeat(" ", leftPad) + spacedName + " \033[5m_\033[0m" + strings.Repeat(" ", rightPad)
-		
-		topBorder := "    ┌" + strings.Repeat("─", boxWidth) + "┐"
-		headerText := fmt.Sprintf("    │%s│   %d/%d", paddedName, m.cursor+1, len(m.anikotoEpisodes))
-		bottomBorder := "    └" + strings.Repeat("─", boxWidth) + "┘"
-		
-		boxBlock := fmt.Sprintf("\n%s\n%s\n%s\n\n\n", topBorder, headerText, bottomBorder)
-		
-		maxGlobalRows := termHeight - 8
+		boxBlock := renderBoxHeader(rawName, fmt.Sprintf("   %d/%d", cur, len(m.anikotoEpisodes)))
+
+		maxGlobalRows := termHeight - 10
 		if maxGlobalRows < 5 {
 			maxGlobalRows = 5
 		}
-
-		start := m.cursor - (maxGlobalRows / 2)
-		if start < 0 {
-			start = 0
-		}
-		end := start + maxGlobalRows
-		if end > len(m.anikotoEpisodes) {
-			end = len(m.anikotoEpisodes)
-			start = end - maxGlobalRows
-			if start < 0 {
-				start = 0
-			}
-		}
+		start, end := visibleWindow(m.cursor, len(m.anikotoEpisodes), maxGlobalRows)
 
 		var optsUI string
 		for i := start; i < end; i++ {
 			ep := m.anikotoEpisodes[i]
 			title := fmt.Sprintf("%d. Episode %s", i+1, ep.Num)
 			epKey := fmt.Sprintf("anime:%s:ep%s", m.anikotoWatchURL, ep.Num)
+			watchedTag := ""
 			if config.IsEpisodeWatched(epKey) {
-				title += " \033[32m[✓]\033[0m"
+				watchedTag = " [✓]"
 			}
 			if i == m.cursor {
-				optsUI += fmt.Sprintf("      \033[47;30m • %s \033[0m\n", title)
+				optsUI += "      " + selectedRowStyle.Render(" • "+title+watchedTag+" ") + "\n"
 			} else {
-				optsUI += fmt.Sprintf("         %s \n", title)
+				if watchedTag != "" {
+					optsUI += fmt.Sprintf("         %s \033[32m[✓]\033[0m\n", title)
+				} else {
+					optsUI += fmt.Sprintf("         %s \n", title)
+				}
 			}
 		}
+		optsUI += "\n" + footerHintStyle.Render("    [↑/↓ or j/k] Select • [0-9] Jump • [Enter] Choose • [Backspace/Esc] Back") + "\n"
 		return boxBlock + optsUI
+
 	case StateAnikotoModeSelect:
-		rawName := "SELECT AUDIO TRACK 🗣️"
-		spacedName := strings.Join(strings.Split(rawName, ""), " ")
-		
-		contentLen := len([]rune(spacedName))
-		boxWidth := contentLen + 4
-		if boxWidth < 36 {
-			boxWidth = 36
-		}
-		padAmt := boxWidth - contentLen
-		leftPad := padAmt / 2
-		rightPad := padAmt - leftPad
-		
-		paddedName := strings.Repeat(" ", leftPad) + spacedName + strings.Repeat(" ", rightPad)
-		
-		topBorder := "    ┌" + strings.Repeat("─", boxWidth) + "┐"
-		headerText := fmt.Sprintf("    │%s│", paddedName)
-		bottomBorder := "    └" + strings.Repeat("─", boxWidth) + "┘"
-		
-		boxBlock := fmt.Sprintf("\n%s\n%s\n%s\n\n\n", topBorder, headerText, bottomBorder)
-		
+		boxBlock := renderBoxHeader("SELECT AUDIO TRACK", "")
 		opts := []string{"Japanese (with subtitles)", "English (dubbed)"}
 		var optsUI string
 		for i, opt := range opts {
 			if i == m.cursor {
-				optsUI += fmt.Sprintf("      \033[47;30m • %s \033[0m\n", opt)
+				optsUI += "      " + selectedRowStyle.Render(" • "+opt+" ") + "\n"
 			} else {
 				optsUI += fmt.Sprintf("         %s \n", opt)
 			}
 		}
+		optsUI += "\n" + footerHintStyle.Render("    [↑/↓ or j/k] Select • [Enter] Play • [Backspace/Esc] Back") + "\n"
 		return boxBlock + optsUI
 
 	case StateAsianShowSelect:
@@ -1079,54 +1055,29 @@ func (m Model) View() string {
 		if len(m.dbMatchSearch) > 0 {
 			rawName += " " + m.dbMatchSearch
 		}
-		
-		spacedName := strings.Join(strings.Split(rawName, ""), " ")
-		
-		contentLen := len([]rune(spacedName)) + 2
-		boxWidth := contentLen + 4
-		if boxWidth < 36 {
-			boxWidth = 36
+		cur := 0
+		if len(m.asianShows) > 0 {
+			cur = m.cursor + 1
 		}
-		padAmt := boxWidth - contentLen
-		leftPad := padAmt / 2
-		rightPad := padAmt - leftPad
-		
-		paddedName := strings.Repeat(" ", leftPad) + spacedName + " \033[5m_\033[0m" + strings.Repeat(" ", rightPad)
-		
-		topBorder := "    ┌" + strings.Repeat("─", boxWidth) + "┐"
-		headerText := fmt.Sprintf("    │%s│   %d/%d", paddedName, m.cursor+1, len(m.asianShows))
-		bottomBorder := "    └" + strings.Repeat("─", boxWidth) + "┘"
-		
-		boxBlock := fmt.Sprintf("\n%s\n%s\n%s\n\n\n", topBorder, headerText, bottomBorder)
-		
-		maxGlobalRows := termHeight - 8
+		boxBlock := renderBoxHeader(rawName, fmt.Sprintf("   %d/%d", cur, len(m.asianShows)))
+
+		maxGlobalRows := termHeight - 10
 		if maxGlobalRows < 5 {
 			maxGlobalRows = 5
 		}
-
-		start := m.cursor - (maxGlobalRows / 2)
-		if start < 0 {
-			start = 0
-		}
-		end := start + maxGlobalRows
-		if end > len(m.asianShows) {
-			end = len(m.asianShows)
-			start = end - maxGlobalRows
-			if start < 0 {
-				start = 0
-			}
-		}
+		start, end := visibleWindow(m.cursor, len(m.asianShows), maxGlobalRows)
 
 		var optsUI string
 		for i := start; i < end; i++ {
 			s := m.asianShows[i]
-			title := fmt.Sprintf("%d. %s (%s)", i+1, s.Title, strings.ToUpper(s.Type))
+			title := truncateRunes(fmt.Sprintf("%d. %s (%s)", i+1, s.Title, strings.ToUpper(s.Type)), width-12)
 			if i == m.cursor {
-				optsUI += fmt.Sprintf("      \033[47;30m • %s \033[0m\n", title)
+				optsUI += "      " + selectedRowStyle.Render(" • "+title+" ") + "\n"
 			} else {
 				optsUI += fmt.Sprintf("         %s \n", title)
 			}
 		}
+		optsUI += "\n" + footerHintStyle.Render("    [↑/↓ or j/k] Select • [0-9] Jump • [Enter] Choose • [Backspace/Esc] Back") + "\n"
 		return boxBlock + optsUI
 
 	case StateAsianEpSelect:
@@ -1134,61 +1085,40 @@ func (m Model) View() string {
 		if len(m.dbMatchSearch) > 0 {
 			rawName += " " + m.dbMatchSearch
 		}
-		
-		spacedName := strings.Join(strings.Split(rawName, ""), " ")
-		
-		contentLen := len([]rune(spacedName)) + 2
-		boxWidth := contentLen + 4
-		if boxWidth < 36 {
-			boxWidth = 36
+		cur := 0
+		if len(m.asianEpisodes) > 0 {
+			cur = m.cursor + 1
 		}
-		padAmt := boxWidth - contentLen
-		leftPad := padAmt / 2
-		rightPad := padAmt - leftPad
-		
-		paddedName := strings.Repeat(" ", leftPad) + spacedName + " \033[5m_\033[0m" + strings.Repeat(" ", rightPad)
-		
-		topBorder := "    ┌" + strings.Repeat("─", boxWidth) + "┐"
-		headerText := fmt.Sprintf("    │%s│   %d/%d", paddedName, m.cursor+1, len(m.asianEpisodes))
-		bottomBorder := "    └" + strings.Repeat("─", boxWidth) + "┘"
-		
-		boxBlock := fmt.Sprintf("\n%s\n%s\n%s\n\n\n", topBorder, headerText, bottomBorder)
-		
-		maxGlobalRows := termHeight - 8
+		boxBlock := renderBoxHeader(rawName, fmt.Sprintf("   %d/%d", cur, len(m.asianEpisodes)))
+
+		maxGlobalRows := termHeight - 10
 		if maxGlobalRows < 5 {
 			maxGlobalRows = 5
 		}
-
-		start := m.cursor - (maxGlobalRows / 2)
-		if start < 0 {
-			start = 0
-		}
-		end := start + maxGlobalRows
-		if end > len(m.asianEpisodes) {
-			end = len(m.asianEpisodes)
-			start = end - maxGlobalRows
-			if start < 0 {
-				start = 0
-			}
-		}
+		start, end := visibleWindow(m.cursor, len(m.asianEpisodes), maxGlobalRows)
 
 		var optsUI string
 		for i := start; i < end; i++ {
 			ep := m.asianEpisodes[i]
 			title := fmt.Sprintf("%d. Episode %s", i+1, ep.Title)
 			epKey := fmt.Sprintf("asian:%s:%s", m.selectedAsianShow.Title, ep.Title)
+			watchedTag := ""
 			if config.IsEpisodeWatched(epKey) {
-				title += " \033[32m[✓]\033[0m"
+				watchedTag = " [✓]"
 			}
 			if i == m.cursor {
-				optsUI += fmt.Sprintf("      \033[47;30m • %s \033[0m\n", title)
+				optsUI += "      " + selectedRowStyle.Render(" • "+title+watchedTag+" ") + "\n"
 			} else {
-				optsUI += fmt.Sprintf("         %s \n", title)
+				if watchedTag != "" {
+					optsUI += fmt.Sprintf("         %s \033[32m[✓]\033[0m\n", title)
+				} else {
+					optsUI += fmt.Sprintf("         %s \n", title)
+				}
 			}
 		}
+		optsUI += "\n" + footerHintStyle.Render("    [↑/↓ or j/k] Select • [0-9] Jump • [Enter] Play • [Backspace/Esc] Back") + "\n"
 		return boxBlock + optsUI
 
-	// Western Path Views
 	case StateTVShowSelect:
 		var items [][2]string
 		for _, show := range m.tvShows {
@@ -1199,87 +1129,65 @@ func (m Model) View() string {
 			items = append(items, [2]string{show.Name, year})
 		}
 		if len(items) == 0 {
-			return "\n  ❌ No database matches found. Press [Esc] to quit."
+			return "\n  ❌ No database matches found.\n\n  " + footerHintStyle.Render("[Backspace/Esc] Back")
 		}
 		return renderDatabaseMatchCamera("SELECT DATABASE MATCH", items, m.cursor, m.dbMatchSearch)
+
 	case StateTVSeasonSelect:
 		var opts []string
 		for _, season := range m.tvSeasons {
 			opts = append(opts, fmt.Sprintf("Season %d", season.Number))
 		}
 		return renderMenuCamera(opts, m.cursor, termHeight, fmt.Sprintf("📺 %s - Choose Target Season Pack:", m.selectedShow))
+
 	case StateQuality:
 		modeStr := "MOVIE"
 		if m.isTVShow {
 			modeStr = "TV SHOW"
 		}
-		title := fmt.Sprintf("SELECT %s QUALITY", modeStr)
-		
-		rawTitle := strings.ToUpper(title)
-		spacedTitle := strings.Join(strings.Split(rawTitle, ""), " ")
-		
-		contentLen := len([]rune(spacedTitle))
-		boxWidth := contentLen + 4
-		if boxWidth < 36 {
-			boxWidth = 36
-		}
-		padAmt := boxWidth - contentLen
-		leftPad := padAmt / 2
-		rightPad := padAmt - leftPad
-		
-		paddedTitle := strings.Repeat(" ", leftPad) + spacedTitle + strings.Repeat(" ", rightPad)
-		
-		topBorder := "    ┌" + strings.Repeat("─", boxWidth) + "┐"
-		headerText := fmt.Sprintf("    │%s│", paddedTitle)
-		bottomBorder := "    └" + strings.Repeat("─", boxWidth) + "┘"
-		
-		s := fmt.Sprintf("\n%s\n%s\n%s\n\n", topBorder, headerText, bottomBorder)
-
+		boxBlock := renderBoxHeader(fmt.Sprintf("SELECT %s QUALITY", modeStr), "")
+		var s strings.Builder
+		s.WriteString(boxBlock)
 		for i, opt := range config.QualityOptions {
-			isTarget := (i == m.cursor)
 			displayRow := fmt.Sprintf(" %s ", opt)
-
-			if isTarget {
-				s += fmt.Sprintf("  \033[30;47m  \033[5m●\033[0;30;47m %s  \033[0m\n", displayRow)
+			if i == m.cursor {
+				s.WriteString("  " + selectedRowStyle.Render("  ● "+displayRow+"  ") + "\n")
 			} else {
-				s += fmt.Sprintf("      %s\n", displayRow)
+				s.WriteString(fmt.Sprintf("      %s\n", displayRow))
 			}
 		}
-		return s
-	case StateTVFileSelect:
-		width := m.terminalWidth
-		if width == 0 {
-			width = 80
-		}
+		s.WriteString("\n" + footerHintStyle.Render("    [↑/↓ or j/k] Select • [Enter] Search Torrents • [Backspace/Esc] Back") + "\n")
+		return s.String()
 
-		// Cinematic Header
+	case StateTVFileSelect:
 		rawTitle := strings.ToUpper(m.currentQuery)
 		spaced := strings.Join(strings.Split(rawTitle, ""), " ")
 		bigTitle := strings.ReplaceAll(spaced, "   ", "     ")
+		bigTitle = truncateRunes(bigTitle, width-6)
 
-		dotted := centerStr(strings.Repeat("-", len(bigTitle)+8), width)
+		dotted := centerStr(strings.Repeat("-", minInt(len(bigTitle)+8, width-4)), width)
 		paddedTitle := centerStr(bigTitle, width)
 		coloredTitle := strings.Replace(paddedTitle, bigTitle, fmt.Sprintf("\033[1;37m%s\033[0m", bigTitle), 1)
 
 		rawQual := m.qualityFilter
-		if rawQual == "All" {
+		if rawQual == "All" || rawQual == "" {
 			rawQual = "ANY QUALITY"
 		} else {
 			rawQual = strings.ToUpper(rawQual)
 		}
 		paddedQual := centerStr(rawQual, width)
 
-		var s string
-		s += fmt.Sprintf("\n%s\n%s\n%s\n%s\n\n", dotted, coloredTitle, dotted, paddedQual)
-		
+		var s strings.Builder
+		s.WriteString(fmt.Sprintf("\n%s\n%s\n%s\n%s\n\n", dotted, coloredTitle, dotted, paddedQual))
+
 		rawName := "EPISODE NO: " + m.tvFileSearch
 		spacedName := strings.Join(strings.Split(rawName, ""), " ")
-		visibleLen := len([]rune(spacedName)) + 2 // +2 for " _"
+		visibleLen := lipgloss.Width(spacedName) + 2
 		padAmtHeader := 30 - visibleLen
 		if padAmtHeader < 0 {
 			padAmtHeader = 0
 		}
-		paddedName := spacedName + " \033[5m_\033[0m" + strings.Repeat(" ", padAmtHeader)
+		paddedName := spacedName + " _" + strings.Repeat(" ", padAmtHeader)
 
 		topBorder := "    ┌" + strings.Repeat("─", 32) + "┐"
 		headerText := fmt.Sprintf("    │ %s │", paddedName)
@@ -1293,23 +1201,13 @@ func (m Model) View() string {
 		if len(m.tvFiles) > 0 {
 			counterStr = fmt.Sprintf("  |  %d/%d", currentLocal, len(m.tvFiles))
 		}
-
-		middleRow := headerText + strings.Repeat(" ", 32) + counterStr
-
-		s += "\n" + topBorder + "\n" + middleRow + "\n" + bottomBorder + "\n\n"
+		s.WriteString("\n" + topBorder + "\n" + headerText + counterStr + "\n" + bottomBorder + "\n\n")
 
 		const maxLocalItems = 10
-		start := m.cursor - (maxLocalItems / 2)
-		if start < 0 {
-			start = 0
-		}
-		end := start + maxLocalItems
-		if end > len(m.tvFiles) {
-			end = len(m.tvFiles)
-			start = end - maxLocalItems
-			if start < 0 {
-				start = 0
-			}
+		start, end := visibleWindow(m.cursor, len(m.tvFiles), maxLocalItems)
+		maxEpWidth := minInt(56, width-14)
+		if maxEpWidth < 20 {
+			maxEpWidth = 20
 		}
 
 		for i := start; i < end; i++ {
@@ -1318,97 +1216,87 @@ func (m Model) View() string {
 
 			fields := strings.Fields(fileText)
 			if len(fields) > 1 && len(fields[0]) > 0 && fields[0][0] >= '0' && fields[0][0] <= '9' {
-				fileText = strings.TrimPrefix(fileText, fields[0])
-				fileText = strings.TrimSpace(fileText)
+				fileText = strings.TrimSpace(strings.TrimPrefix(fileText, fields[0]))
 			}
 
 			epKey := fmt.Sprintf("tv:%s:s%02d:%s", m.selectedShow, m.selectedSeason, m.tvFiles[i])
-			watchedTag := ""
-			if config.IsEpisodeWatched(epKey) {
-				watchedTag = " \033[32m[✓]\033[0m"
-			}
-
-			maxLen := 56
-			if len([]rune(fileText)) > maxLen {
-				fileText = string([]rune(fileText)[:maxLen-3]) + "..."
-			} else {
-				padAmtTitle := maxLen - len([]rune(fileText))
-				fileText = fileText + strings.Repeat(" ", padAmtTitle)
-			}
-
-			displayRow := fileText + watchedTag
+			watched := config.IsEpisodeWatched(epKey)
+			paddedEp := padRightVisual(fileText, maxEpWidth)
 
 			if isTarget {
-				s += fmt.Sprintf("\033[30;47m  \033[5m●\033[0;30;47m %s  \033[0m\n", displayRow)
+				watchedTag := ""
+				if watched {
+					watchedTag = " [✓]"
+				}
+				s.WriteString("  " + selectedRowStyle.Render("  ● "+paddedEp+watchedTag+"  ") + "\n")
 			} else {
-				s += fmt.Sprintf("    %s\n", displayRow)
+				watchedTag := ""
+				if watched {
+					watchedTag = " \033[32m[✓]\033[0m"
+				}
+				s.WriteString(fmt.Sprintf("      %s%s\n", paddedEp, watchedTag))
 			}
 		}
 
-		return s
+		s.WriteString("\n" + footerHintStyle.Render("    [↑/↓ or j/k] Select • [0-9] Jump Ep • [Enter] Stream • [Backspace/Esc] Back") + "\n")
+		return s.String()
 
 	case StateLoading:
-		spinner := m.loadingSpinner.View()
-		width := m.terminalWidth
-		if width == 0 {
-			width = 80
-		}
-		height := m.terminalHeight
-		if height == 0 {
-			height = 24
-		}
+		spinnerView := m.loadingSpinner.View()
 		purpleStyle := lipgloss.NewStyle().Foreground(lipgloss.Color("99"))
-
-		content := lipgloss.JoinVertical(lipgloss.Center, spinner, purpleStyle.Render(m.loadingPhrase))
-		return lipgloss.Place(width, height, lipgloss.Center, lipgloss.Center, content)
+		hint := footerHintStyle.Render("[Esc / Backspace] Cancel")
+		content := lipgloss.JoinVertical(lipgloss.Center, spinnerView, purpleStyle.Render(m.loadingPhrase), "\n", hint)
+		return lipgloss.Place(width, termHeight, lipgloss.Center, lipgloss.Center, content)
 
 	case StateList:
-		width := m.terminalWidth
-		if width == 0 {
-			width = 80 // fallback
-		}
-
-		// 1. Cinematic Header
 		rawTitle := strings.ToUpper(m.currentQuery)
 		spaced := strings.Join(strings.Split(rawTitle, ""), " ")
 		bigTitle := strings.ReplaceAll(spaced, "   ", "     ")
+		bigTitle = truncateRunes(bigTitle, width-6)
 
-		dotted := centerStr(strings.Repeat("-", len(bigTitle)+8), width)
+		dotted := centerStr(strings.Repeat("-", minInt(len(bigTitle)+8, width-4)), width)
 		paddedTitle := centerStr(bigTitle, width)
 		coloredTitle := strings.Replace(paddedTitle, bigTitle, fmt.Sprintf("\033[1;37m%s\033[0m", bigTitle), 1)
 
 		rawQual := m.qualityFilter
-		if rawQual == "All" {
+		if rawQual == "All" || rawQual == "" {
 			rawQual = "ANY QUALITY"
 		} else {
 			rawQual = strings.ToUpper(rawQual)
 		}
 		paddedQual := centerStr(rawQual, width)
 
-		s := fmt.Sprintf("\n%s\n%s\n%s\n%s\n\n", dotted, coloredTitle, dotted, paddedQual)
+		var s strings.Builder
+		s.WriteString(fmt.Sprintf("\n%s\n%s\n%s\n%s\n\n", dotted, coloredTitle, dotted, paddedQual))
 
 		var rows []renderRow
+		var highlightedResult *prowlarr.ProwlarrResult
 		globalMovieCounter := 0
+
+		// Compute responsive release title column width so rows never wrap even on narrow Hyprland panes
+		fixedColsWidth := 48
+		if m.isTVShow {
+			fixedColsWidth = 60
+		}
+		titleColWidth := width - fixedColsWidth
+		if titleColWidth > 42 {
+			titleColWidth = 42
+		}
+		if titleColWidth < 18 {
+			titleColWidth = 18
+		}
+
 		for _, g := range m.groups {
-			// Gatekeeper: Hide dead providers and zero-result pulls
 			if g.Status == "No Matches" || (g.Status == "Complete" && len(g.Results) == 0) {
 				continue
 			}
 
-			// Clean Header Format: ┌───┐ Provider box
 			rawName := strings.ToUpper(g.Name)
 			spacedName := strings.Join(strings.Split(rawName, ""), " ")
-			if len([]rune(spacedName)) > 30 {
-				spacedName = string([]rune(spacedName)[:27]) + "..."
-			}
-			padAmtHeader := 30 - len([]rune(spacedName))
-			if padAmtHeader < 0 {
-				padAmtHeader = 0
-			}
-			paddedName := spacedName + strings.Repeat(" ", padAmtHeader)
+			spacedName = padRightVisual(spacedName, 30)
 
 			topBorder := "    ┌" + strings.Repeat("─", 32) + "┐"
-			headerText := fmt.Sprintf("    │ %s │", paddedName)
+			headerText := fmt.Sprintf("    │ %s │", spacedName)
 			bottomBorder := "    └" + strings.Repeat("─", 32) + "┘"
 
 			const maxLocalItems = 6
@@ -1429,9 +1317,7 @@ func (m Model) View() string {
 				counterStr = fmt.Sprintf("  |  %d/%d", currentLocal, len(g.Results))
 			}
 
-			// Header string is 38 visual columns. Target `|` is at 73.
-			// 38 + 32 spaces = 70. 70 + `  |` = 73.
-			middleRow := headerText + strings.Repeat(" ", 32) + counterStr
+			middleRow := headerText + counterStr
 
 			rows = append(rows, renderRow{text: topBorder})
 			rows = append(rows, renderRow{text: middleRow})
@@ -1443,62 +1329,28 @@ func (m Model) View() string {
 				continue
 			}
 
-			start := 0
-			end := len(g.Results)
-			if end > maxLocalItems {
-				if localCursor != -1 {
-					start = localCursor - (maxLocalItems / 2)
-					if start < 0 {
-						start = 0
-					}
-					end = start + maxLocalItems
-					if end > len(g.Results) {
-						end = len(g.Results)
-						start = end - maxLocalItems
-					}
-				} else {
-					end = maxLocalItems
-				}
+			start, end := visibleWindow(maxInt(0, localCursor), len(g.Results), maxLocalItems)
+			if localCursor == -1 {
+				start, end = 0, minInt(maxLocalItems, len(g.Results))
 			}
 
 			for i := start; i < end; i++ {
 				res := g.Results[i]
 				isTarget := (globalMovieCounter+i == m.cursor)
+				if isTarget {
+					resCopy := res
+					highlightedResult = &resCopy
+				}
 				sizeGB := float64(res.Size) / (1024 * 1024 * 1024)
 
-				// Strict Title Padding (28 chars)
-				titleStr := m.currentQuery
-				if m.isTVShow {
-					titleStr = fmt.Sprintf("%s S%02d", m.selectedShow, m.selectedSeason)
+				releaseTitle := res.Title
+				if releaseTitle == "" {
+					releaseTitle = m.currentQuery
 				}
-				if len([]rune(titleStr)) > 28 {
-					titleStr = string([]rune(titleStr)[:25]) + "..."
-				}
-				padAmtTitle := 28 - len([]rune(titleStr))
-				if padAmtTitle < 0 {
-					padAmtTitle = 0
-				}
-				titleCol := titleStr + strings.Repeat(" ", padAmtTitle)
+				titleCol := padRightVisual(releaseTitle, titleColWidth)
+				seederCol := padRightVisual(fmt.Sprintf("%d Seed", res.Seeders), 9)
+				sizeCol := padRightVisual(fmt.Sprintf("%.2f GB", sizeGB), 9)
 
-				// Strict Seeder Padding (16 visual columns)
-				seederText := fmt.Sprintf("🟢 %d Seeders", res.Seeders)
-				vLenSeeder := len([]rune(seederText)) + 1
-				padAmtSeeder := 16 - vLenSeeder
-				if padAmtSeeder < 0 {
-					padAmtSeeder = 0
-				}
-				seederCol := seederText + strings.Repeat(" ", padAmtSeeder)
-
-				// Strict Size Padding (12 visual columns)
-				sizeText := fmt.Sprintf("💾 %.2f GB", sizeGB)
-				vLenSize := len([]rune(sizeText)) + 1
-				padAmtSize := 12 - vLenSize
-				if padAmtSize < 0 {
-					padAmtSize = 0
-				}
-				sizeCol := sizeText + strings.Repeat(" ", padAmtSize)
-
-				// Format extraction (Strict 8 visual columns)
 				format := "Unknown"
 				icon := "📀"
 				t := strings.ToLower(res.Title)
@@ -1520,30 +1372,17 @@ func (m Model) View() string {
 				} else if strings.Contains(t, "cam") || strings.Contains(t, "ts") || strings.Contains(t, "telesync") {
 					format = "CAM/TS"
 				}
+				formatCol := fmt.Sprintf("%s %-7s", icon, format)
 
-				padAmtFormat := 8 - len([]rune(format))
-				if padAmtFormat < 0 {
-					padAmtFormat = 0
-				}
-				formatStr := format + strings.Repeat(" ", padAmtFormat)
-				formatCol := fmt.Sprintf("%s %s", icon, formatStr)
-
-				// Build perfectly aligned row
-				leftPart := fmt.Sprintf("%s  |  %s  |  %s", titleCol, seederCol, sizeCol)
-
-				var displayRow string
+				displayRow := fmt.Sprintf("%s │ %s │ %s │ %s", titleCol, seederCol, sizeCol, formatCol)
 				if m.isTVShow {
-					displayRow = fmt.Sprintf("%s  |  %s  |  ✅ COMPLETE", leftPart, formatCol)
-				} else {
-					displayRow = fmt.Sprintf("%s  |  %s", leftPart, formatCol)
+					displayRow += " │ PACK"
 				}
 
-				// Apply highlight and blinking dot
 				if isTarget {
-					finalText := fmt.Sprintf("\033[30;47m  \033[5m●\033[0;30;47m %s  \033[0m", displayRow)
-					rows = append(rows, renderRow{isTarget: true, text: finalText})
+					rows = append(rows, renderRow{isTarget: true, text: "  " + selectedRowStyle.Render("  ● "+displayRow+"  ")})
 				} else {
-					rows = append(rows, renderRow{isTarget: false, text: fmt.Sprintf("    %s", displayRow)})
+					rows = append(rows, renderRow{isTarget: false, text: "      " + displayRow})
 				}
 			}
 
@@ -1552,11 +1391,12 @@ func (m Model) View() string {
 		}
 
 		if m.totalMovies == 0 && m.pendingSearch == 0 {
-			s += "     ❌ No unmasked swarms found.\n"
-			return s
+			s.WriteString("     ❌ No unmasked swarms found.\n\n")
+			s.WriteString("     " + footerHintStyle.Render("[Backspace/Esc] Change Quality / Search • [q] Quit") + "\n")
+			return s.String()
 		}
 
-		maxGlobalRows := termHeight - 8
+		maxGlobalRows := termHeight - 13
 		if maxGlobalRows < 5 {
 			maxGlobalRows = 5
 		}
@@ -1569,24 +1409,59 @@ func (m Model) View() string {
 			}
 		}
 
-		startGlobal := targetRowIdx - (maxGlobalRows / 2)
-		if startGlobal < 0 {
-			startGlobal = 0
-		}
-		endGlobal := startGlobal + maxGlobalRows
-		if endGlobal > len(rows) {
-			endGlobal = len(rows)
-			startGlobal = endGlobal - maxGlobalRows
-			if startGlobal < 0 {
-				startGlobal = 0
-			}
-		}
-
+		startGlobal, endGlobal := visibleWindow(targetRowIdx, len(rows), maxGlobalRows)
 		for i := startGlobal; i < endGlobal; i++ {
-			s += rows[i].text + "\n"
+			s.WriteString(rows[i].text + "\n")
 		}
 
-		return s
+		if highlightedResult != nil {
+			detail := fmt.Sprintf("Selected: %s  (%s • %d seeders • %.2f GB)",
+				truncateRunes(highlightedResult.Title, maxInt(20, width-16)),
+				highlightedResult.Indexer,
+				highlightedResult.Seeders,
+				float64(highlightedResult.Size)/(1024*1024*1024),
+			)
+			s.WriteString("\n    " + lipgloss.NewStyle().Foreground(lipgloss.Color("228")).Render(detail))
+		}
+		s.WriteString("\n    " + footerHintStyle.Render("[↑/↓ or j/k] Select • [Enter] Stream • [Backspace/Esc] Back • [q] Quit") + "\n")
+
+		return s.String()
 	}
 	return ""
+}
+
+func visibleWindow(cursor, total, maxRows int) (int, int) {
+	if total <= 0 {
+		return 0, 0
+	}
+	if maxRows <= 0 {
+		maxRows = 1
+	}
+	start := cursor - (maxRows / 2)
+	if start < 0 {
+		start = 0
+	}
+	end := start + maxRows
+	if end > total {
+		end = total
+		start = end - maxRows
+		if start < 0 {
+			start = 0
+		}
+	}
+	return start, end
+}
+
+func minInt(a, b int) int {
+	if a < b {
+		return a
+	}
+	return b
+}
+
+func maxInt(a, b int) int {
+	if a > b {
+		return a
+	}
+	return b
 }

@@ -131,6 +131,25 @@ func attachCdnToken(streamURL string) string {
 	if strings.Contains(streamURL, "token=") {
 		return streamURL
 	}
+	return signCdnTokenURL(streamURL)
+}
+
+func refreshCdnToken(streamURL string) string {
+	rePath := regexp.MustCompile(`/([a-f0-9]{32})/([a-f0-9]{32})/`)
+	if !rePath.MatchString(streamURL) {
+		return streamURL
+	}
+	parsed, err := url.Parse(streamURL)
+	if err != nil {
+		return streamURL
+	}
+	q := parsed.Query()
+	q.Del("token")
+	parsed.RawQuery = q.Encode()
+	return signCdnTokenURL(parsed.String())
+}
+
+func signCdnTokenURL(streamURL string) string {
 	re := regexp.MustCompile(`/([a-f0-9]{32})/([a-f0-9]{32})/`)
 	matches := re.FindStringSubmatch(streamURL)
 	if len(matches) < 3 {
@@ -242,7 +261,9 @@ func FetchAnikotoEpisodesCmd(slug string) tea.Cmd {
 		}
 
 		var ajaxRes AjaxResponse
-		json.Unmarshal(epListBytes, &ajaxRes)
+		if err := json.Unmarshal(epListBytes, &ajaxRes); err != nil {
+			return prowlarr.ErrMsg{Err: fmt.Errorf("failed to parse Anikoto episode list")}
+		}
 
 		epRE := regexp.MustCompile(`data-id="(\d+)"\s+data-num="(\d+)"[^>]*data-ids="([^"]+)"`)
 		epMatches := epRE.FindAllStringSubmatch(ajaxRes.Result, -1)
@@ -271,7 +292,9 @@ func resolveStream(linkID string, watchURL string, mode string) (AnikotoStreamMs
 	}
 
 	var sourceRes SourceResponse
-	json.Unmarshal(sourceBytes, &sourceRes)
+	if err := json.Unmarshal(sourceBytes, &sourceRes); err != nil {
+		return AnikotoStreamMsg{}, fmt.Errorf("invalid stream embed JSON")
+	}
 	embedURL := sourceRes.Result.URL
 	if embedURL == "" {
 		return AnikotoStreamMsg{}, fmt.Errorf("resolved embed URL is empty")
@@ -302,7 +325,9 @@ func resolveStream(linkID string, watchURL string, mode string) (AnikotoStreamMs
 	}
 
 	var finalRes GetSourcesResponse
-	json.Unmarshal(finalSourcesBytes, &finalRes)
+	if err := json.Unmarshal(finalSourcesBytes, &finalRes); err != nil {
+		return AnikotoStreamMsg{}, fmt.Errorf("invalid sources JSON")
+	}
 
 	fileURL := finalRes.Sources.File
 	if fileURL == "" && finalRes.Enc != "" {
@@ -348,13 +373,17 @@ func resolveStream(linkID string, watchURL string, mode string) (AnikotoStreamMs
 		return AnikotoStreamMsg{}, fmt.Errorf("provider stream master playlist unreachable: %v", err)
 	}
 
-	if finalRes.Intro.End > finalRes.Intro.Start {
-		ActiveSkipTimestamps.OpStart = float64(finalRes.Intro.Start)
-		ActiveSkipTimestamps.OpEnd = float64(finalRes.Intro.End)
-	}
-	if finalRes.Outro.End > finalRes.Outro.Start {
-		ActiveSkipTimestamps.EdStart = float64(finalRes.Outro.Start)
-		ActiveSkipTimestamps.EdEnd = float64(finalRes.Outro.End)
+	if finalRes.Intro.End > finalRes.Intro.Start || finalRes.Outro.End > finalRes.Outro.Start {
+		ts := GetSkipTimestamps()
+		if finalRes.Intro.End > finalRes.Intro.Start {
+			ts.OpStart = float64(finalRes.Intro.Start)
+			ts.OpEnd = float64(finalRes.Intro.End)
+		}
+		if finalRes.Outro.End > finalRes.Outro.Start {
+			ts.EdStart = float64(finalRes.Outro.Start)
+			ts.EdEnd = float64(finalRes.Outro.End)
+		}
+		SetSkipTimestamps(ts)
 	}
 
 	return AnikotoStreamMsg{M3u8URL: fileURL, Referer: referrerBase, SubtitleURL: subtitleURL}, nil
@@ -370,7 +399,9 @@ func RaceAnikotoStreamsCmd(epToken string, mode string, watchURL string) tea.Cmd
 		}
 
 		var serverAjax AjaxResponse
-		json.Unmarshal(serverListBytes, &serverAjax)
+		if err := json.Unmarshal(serverListBytes, &serverAjax); err != nil {
+			return prowlarr.ErrMsg{Err: fmt.Errorf("failed to parse Anikoto server list")}
+		}
 
 		typeBlockStart := fmt.Sprintf(`data-type="%s"`, mode)
 		startIdx := strings.Index(serverAjax.Result, typeBlockStart)

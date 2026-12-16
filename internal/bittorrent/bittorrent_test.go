@@ -3,12 +3,16 @@ package bittorrent
 import (
 	"context"
 	"os"
+	"path/filepath"
 	"strings"
 	"testing"
 	"time"
 )
 
 func TestEngineLifecycle(t *testing.T) {
+	t.Setenv("HOME", t.TempDir())
+	t.Setenv("USERPROFILE", t.TempDir())
+
 	engine, err := NewEngine()
 	if err != nil {
 		t.Fatalf("failed to create engine: %v", err)
@@ -37,6 +41,31 @@ func TestEngineLifecycle(t *testing.T) {
 	// Verify cache directory persists after Close() so torrent chunks survive app shutdown
 	if _, err := os.Stat(dataDir); os.IsNotExist(err) {
 		t.Errorf("dataDir should persist after Close() for cache continuity: %s", dataDir)
+	}
+}
+
+func TestEphemeralEngineDoesNotTouchPersistentCache(t *testing.T) {
+	home := t.TempDir()
+	t.Setenv("HOME", home)
+	t.Setenv("USERPROFILE", home)
+
+	engine, err := NewEngine()
+	if err != nil {
+		t.Fatalf("failed to create engine: %v", err)
+	}
+	defer engine.Close()
+
+	// Seed a dummy cached show in persistent torrent_cache
+	cachedShow := filepath.Join(engine.DataDir(), "Breaking.Bad.S01")
+	_ = os.MkdirAll(cachedShow, 0755)
+	cachedFile := filepath.Join(cachedShow, "ep1.mkv")
+	_ = os.WriteFile(cachedFile, []byte("cached-bytes"), 0644)
+
+	// Run FetchFiles with a very short timeout so it times out cleanly without touching persistent cache
+	_, _ = engine.FetchFiles("magnet:?xt=urn:btih:0123456789abcdef0123456789abcdef01234567", 50*time.Millisecond)
+
+	if _, err := os.Stat(cachedFile); os.IsNotExist(err) {
+		t.Errorf("FetchFiles must never remove existing cached files in persistent torrent_cache")
 	}
 }
 
@@ -76,6 +105,10 @@ func TestFileItemFormatLine(t *testing.T) {
 }
 
 func TestEngineClosedErrors(t *testing.T) {
+	home := t.TempDir()
+	t.Setenv("HOME", home)
+	t.Setenv("USERPROFILE", home)
+
 	engine, err := NewEngine()
 	if err != nil {
 		t.Fatalf("failed to create engine: %v", err)

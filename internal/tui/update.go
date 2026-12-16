@@ -7,7 +7,10 @@ import (
 	"sort"
 	"strconv"
 	"strings"
+	"sync"
+	"time"
 
+	"bubble-stream/internal/bittorrent"
 	"bubble-stream/internal/config"
 	"bubble-stream/internal/player"
 	"bubble-stream/internal/prowlarr"
@@ -16,10 +19,232 @@ import (
 	tea "github.com/charmbracelet/bubbletea"
 )
 
-func (m Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
-	if msg, ok := msg.(prowlarr.ErrMsg); ok {
-		m.err = msg.Err
+func resolveAnikotoWithSkipCmd(malID int, epNum, epToken, mode, watchURL string) tea.Cmd {
+	return func() tea.Msg {
+		player.ResetSkipTimestamps()
+		var wg sync.WaitGroup
+		if malID > 0 && epNum != "" {
+			wg.Add(1)
+			go func() {
+				defer wg.Done()
+				player.FetchAniSkip(malID, epNum)
+			}()
+		}
+
+		msg := player.RaceAnikotoStreamsCmd(epToken, mode, watchURL)()
+
+		done := make(chan struct{})
+		go func() {
+			wg.Wait()
+			close(done)
+		}()
+		select {
+		case <-done:
+		case <-time.After(1500 * time.Millisecond):
+		}
+		return msg
+	}
+}
+
+func firstUnwatchedIndex(count int, isWatched func(int) bool) int {
+	anyWatched := false
+	firstUnwatched := -1
+	for i := 0; i < count; i++ {
+		if isWatched(i) {
+			anyWatched = true
+		} else if firstUnwatched == -1 {
+			firstUnwatched = i
+		}
+	}
+	if anyWatched && firstUnwatched >= 0 {
+		return firstUnwatched
+	}
+	return 0
+}
+
+func (m Model) moveCursorUp() Model {
+	if m.state != StateModeSelect && m.cursor > 0 {
+		m.cursor--
+	}
+	return m
+}
+
+func (m Model) moveCursorDown() Model {
+	switch m.state {
+	case StateAnimeTypeSelect:
+		if m.cursor < len(config.AnimeTypeOptions)-1 {
+			m.cursor++
+		}
+	case StateMovieSelect:
+		if m.cursor < len(m.cinemetaMovies)-1 {
+			m.cursor++
+		}
+	case StateTVShowSelect:
+		if m.cursor < len(m.tvShows)-1 {
+			m.cursor++
+		}
+	case StateTVSeasonSelect:
+		if m.cursor < len(m.tvSeasons)-1 {
+			m.cursor++
+		}
+	case StateQuality:
+		if m.cursor < len(config.QualityOptions)-1 {
+			m.cursor++
+		}
+	case StateList:
+		if m.cursor < m.totalMovies-1 {
+			m.cursor++
+		}
+	case StateTVFileSelect:
+		if m.cursor < len(m.tvFiles)-1 {
+			m.cursor++
+		}
+	case StateAnimeSelect:
+		if m.cursor < len(m.animeList)-1 {
+			m.cursor++
+		}
+	case StateAnikotoShowSelect:
+		if m.cursor < len(m.anikotoShows)-1 {
+			m.cursor++
+		}
+	case StateAnikotoEpSelect:
+		if m.cursor < len(m.anikotoEpisodes)-1 {
+			m.cursor++
+		}
+	case StateAnikotoModeSelect:
+		if m.cursor < 1 {
+			m.cursor++
+		}
+	case StateAsianShowSelect:
+		if m.cursor < len(m.asianShows)-1 {
+			m.cursor++
+		}
+	case StateOriginSelect:
+		if m.cursor < 1 {
+			m.cursor++
+		}
+	case StateAsianEpSelect:
+		if m.cursor < len(m.asianEpisodes)-1 {
+			m.cursor++
+		}
+	}
+	return m
+}
+
+func (m Model) goBackOneScreen() (Model, tea.Cmd) {
+	m.dbMatchSearch = ""
+	m.tvFileSearch = ""
+	m.statusMessage = ""
+
+	switch m.state {
+	case StateSystemHealthCheck:
+		m.state = StateFrontPage
+		return m, tea.ClearScreen
+	case StateInstallingDependencies:
+		if m.installComplete {
+			m.state = StateSystemHealthCheck
+			return m, tea.ClearScreen
+		}
+		return m, nil
+	case StateModeSelect:
+		m.state = StateFrontPage
+		return m, tea.ClearScreen
+	case StateOriginSelect:
 		m.state = StateModeSelect
+		if m.isTVShow {
+			m.cursor = 1
+		} else {
+			m.cursor = 0
+		}
+		return m, tea.ClearScreen
+	case StateAnimeTypeSelect:
+		m.state = StateModeSelect
+		m.cursor = 2
+		return m, tea.ClearScreen
+	case StateSearch:
+		if m.isAnime {
+			m.state = StateAnimeTypeSelect
+		} else {
+			m.state = StateOriginSelect
+		}
+		m.cursor = 0
+		return m, tea.ClearScreen
+	case StateMovieSelect, StateTVShowSelect, StateAnimeSelect:
+		m.state = StateSearch
+		m.cursor = 0
+		return m, nil
+	case StateQuality:
+		if m.isTVShow {
+			m.state = StateTVSeasonSelect
+		} else {
+			m.state = StateMovieSelect
+		}
+		m.cursor = 0
+		return m, nil
+	case StateList:
+		m.state = StateQuality
+		m.cursor = 0
+		return m, nil
+	case StateTVSeasonSelect:
+		m.state = StateTVShowSelect
+		m.cursor = 0
+		return m, nil
+	case StateTVFileSelect:
+		m.state = StateList
+		m.cursor = 0
+		return m, nil
+	case StateAnikotoShowSelect:
+		m.state = StateAnimeSelect
+		m.cursor = 0
+		return m, nil
+	case StateAnikotoEpSelect:
+		m.state = StateAnikotoShowSelect
+		m.cursor = 0
+		return m, nil
+	case StateAnikotoModeSelect:
+		m.state = StateAnikotoEpSelect
+		m.cursor = 0
+		return m, nil
+	case StateAsianShowSelect:
+		m.state = StateSearch
+		m.cursor = 0
+		return m, nil
+	case StateAsianEpSelect:
+		m.state = StateAsianShowSelect
+		m.cursor = 0
+		return m, nil
+	case StateLoadingTorrent:
+		player.KillActivePlayer()
+		if m.hasPrevState {
+			m.state = m.prevState
+		} else {
+			m.state = StateFrontPage
+		}
+		return m, tea.ClearScreen
+	case StateLoading:
+		if m.hasPrevState {
+			m.state = m.prevState
+		} else {
+			m.state = StateSearch
+		}
+		return m, tea.ClearScreen
+	}
+	return m, nil
+}
+
+func (m Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
+	if errMsg, ok := msg.(prowlarr.ErrMsg); ok {
+		m.err = errMsg.Err
+		if m.state == StateLoading || m.state == StateLoadingTorrent {
+			if m.hasPrevState {
+				m.state = m.prevState
+			} else {
+				m.state = StateModeSelect
+			}
+		} else {
+			m.prevState = m.state
+			m.hasPrevState = true
+		}
 		return m, nil
 	}
 
@@ -35,54 +260,73 @@ func (m Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 
 	case player.PlayerFinishedMsg:
 		sysutil.PurgeAllTempData()
+
+		meaningfulWatch := false
 		if state, err := config.LoadResumeState(); err == nil && state != nil {
+			if state.Duration > 0 && state.TimePos >= (state.Duration*0.75) {
+				meaningfulWatch = true
+			} else if state.Duration <= 0 && state.TimePos >= 300 {
+				meaningfulWatch = true
+			}
+
 			if state.Duration > 0 && state.TimePos >= (state.Duration-30) {
 				_ = config.ClearResumeState()
 			} else if state.TimePos > 0 {
 				_ = config.SaveResumeState(*state)
 			}
 		}
-		_ = config.PruneTorrentCache(10, "")
+
+		// Close idle engine before pruning so SQLite piece DB handles are cleanly released on Windows & Linux
+		bittorrent.CloseGlobalEngine()
+		_ = config.PruneTorrentCache(config.GetCacheLimitGB(), "")
+		m.refreshCachedState()
+
+		targetReturn := StateModeSelect
+		if m.hasReturnState {
+			targetReturn = m.returnStateAfterPlayback
+		}
+
 		if msg.Err != nil {
 			m.err = msg.Err
-			m.state = StateModeSelect
-		} else {
-			if m.isAsian {
-				if m.isTVShow {
-					if m.cursor >= 0 && m.cursor < len(m.asianEpisodes) {
-						_ = config.MarkEpisodeWatched(fmt.Sprintf("asian:%s:%s", m.selectedAsianShow.Title, m.asianEpisodes[m.cursor].Title))
-						if m.cursor < len(m.asianEpisodes)-1 {
-							m.cursor++
-						}
-					}
-					m.state = StateAsianEpSelect
-				} else {
-					m.state = StateAsianShowSelect
+			m.prevState = targetReturn
+			m.hasPrevState = true
+			m.state = targetReturn
+			return m, tea.ClearScreen
+		}
+
+		switch targetReturn {
+		case StateAsianEpSelect:
+			if meaningfulWatch && m.cursor >= 0 && m.cursor < len(m.asianEpisodes) {
+				_ = config.MarkEpisodeWatched(fmt.Sprintf("asian:%s:%s", m.selectedAsianShow.Title, m.asianEpisodes[m.cursor].Title))
+				if m.cursor < len(m.asianEpisodes)-1 {
+					m.cursor++
 				}
-			} else if m.isAnime {
-				if m.cursor >= 0 && m.cursor < len(m.anikotoEpisodes) {
-					_ = config.MarkEpisodeWatched(fmt.Sprintf("anime:%s:ep%s", m.anikotoWatchURL, m.anikotoEpisodes[m.cursor].Num))
-					if m.cursor < len(m.anikotoEpisodes)-1 {
-						m.cursor++
-					}
-				}
-				m.state = StateAnikotoEpSelect
-			} else if m.isTVShow {
-				if m.cursor >= 0 && m.cursor < len(m.tvFiles) {
-					_ = config.MarkEpisodeWatched(fmt.Sprintf("tv:%s:s%02d:%s", m.selectedShow, m.selectedSeason, m.tvFiles[m.cursor]))
-					if m.cursor < len(m.tvFiles)-1 {
-						m.cursor++
-					}
-				}
-				m.state = StateTVFileSelect
-			} else {
-				m.state = StateList
 			}
+			m.state = StateAsianEpSelect
+		case StateAnikotoEpSelect:
+			if meaningfulWatch && m.cursor >= 0 && m.cursor < len(m.anikotoEpisodes) {
+				_ = config.MarkEpisodeWatched(fmt.Sprintf("anime:%s:ep%s", m.anikotoWatchURL, m.anikotoEpisodes[m.cursor].Num))
+				if m.cursor < len(m.anikotoEpisodes)-1 {
+					m.cursor++
+				}
+			}
+			m.state = StateAnikotoEpSelect
+		case StateTVFileSelect:
+			if meaningfulWatch && m.cursor >= 0 && m.cursor < len(m.tvFiles) {
+				_ = config.MarkEpisodeWatched(fmt.Sprintf("tv:%s:s%02d:%s", m.selectedShow, m.selectedSeason, m.tvFiles[m.cursor]))
+				if m.cursor < len(m.tvFiles)-1 {
+					m.cursor++
+				}
+			}
+			m.state = StateTVFileSelect
+		default:
+			m.state = targetReturn
 		}
 		return m, tea.ClearScreen
 
 	case SystemHealthMsg:
 		m.health = msg.Health
+		m.refreshCachedState()
 		if m.health.AllReady() {
 			m.state = StateFrontPage
 			return m, tea.ClearScreen
@@ -101,6 +345,7 @@ func (m Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		m.installComplete = true
 		m.installErr = msg.Err
 		m.health = sysutil.CheckSystemHealth()
+		m.refreshCachedState()
 		return m, tea.ClearScreen
 
 	case tea.WindowSizeMsg:
@@ -110,10 +355,6 @@ func (m Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		spacing := 6
 		wCell := (m.terminalWidth - (2 * spacing) - 4) / 3
 
-		// Constrain image size based on available vertical height:
-		// Non-image overhead in StateModeSelect is ~10-11 lines (title, card label, footer, spacing).
-		// Since braille cells are 2px wide and 4px tall with 1:1 square images, image cell height is wCell / 2.
-		// Thus, wCell should not exceed (available height) * 2.
 		maxImgHeight := m.terminalHeight - 11
 		if maxImgHeight < 6 {
 			maxImgHeight = 6
@@ -147,25 +388,56 @@ func (m Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		return m, nil
 
 	case tea.KeyMsg:
-		switch msg.String() {
-		case "ctrl+c":
+		key := msg.String()
+
+		if key == "ctrl+c" {
+			player.KillActivePlayer()
 			return m, tea.Quit
-		case "esc":
-			if m.state == StateSystemHealthCheck {
-				m.state = StateFrontPage
+		}
+
+		// Dismissible error state: never trap user or reset their category/show context
+		if m.err != nil {
+			switch key {
+			case "enter", "backspace", "esc", " ":
+				m.err = nil
+				if m.hasPrevState {
+					m.state = m.prevState
+				}
 				return m, tea.ClearScreen
-			}
-			return m, tea.Quit
-		case "q":
-			if m.state == StateSystemHealthCheck || m.state == StateModeSelect || m.state == StateFrontPage {
+			case "q":
 				return m, tea.Quit
 			}
+			return m, nil
+		}
+
+		switch key {
+		case "esc":
+			if m.state == StateFrontPage || m.state == StateSetupAPIKey {
+				return m, tea.Quit
+			}
+			return m.goBackOneScreen()
+
+		case "q":
+			if m.state == StateSystemHealthCheck || m.state == StateModeSelect || m.state == StateFrontPage || m.state == StateList {
+				return m, tea.Quit
+			}
+
 		case "s", "S":
 			if m.state == StateModeSelect || m.state == StateFrontPage {
 				m.health = sysutil.CheckSystemHealth()
+				m.refreshCachedState()
+				m.statusMessage = ""
 				m.state = StateSystemHealthCheck
 				return m, tea.ClearScreen
 			}
+
+		case "d", "D":
+			if m.state == StateFrontPage || m.state == StateModeSelect {
+				_ = config.ClearResumeState()
+				m.refreshCachedState()
+				return m, nil
+			}
+
 		case "c", "C":
 			if m.state == StateSystemHealthCheck {
 				curMB := config.GetDownloadCacheMB()
@@ -182,26 +454,93 @@ func (m Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 				default:
 					nextMB = 256
 				}
-				_ = config.SaveDownloadCacheMB(nextMB)
+				if err := config.SaveDownloadCacheMB(nextMB); err != nil {
+					m.statusMessage = fmt.Sprintf("⚠ Failed to save cache setting: %v", err)
+				} else {
+					m.statusMessage = ""
+				}
 				return m, nil
 			}
 			if m.state == StateFrontPage || m.state == StateModeSelect {
-				resumeState, err := config.LoadResumeState()
-				if err == nil && resumeState != nil && resumeState.Target != "" {
+				var resumeState *config.ResumeState
+				if m.resumeLoaded {
+					resumeState = m.cachedResume
+				} else if rs, err := config.LoadResumeState(); err == nil {
+					resumeState = rs
+				}
+				if resumeState != nil && resumeState.Target != "" {
+					player.ResetSkipTimestamps()
 					target := resumeState.Target
 					if resumeState.MediaType == "anime" && player.GlobalProxy != nil {
 						target = player.GlobalProxy.Register(resumeState.Target, resumeState.Referer)
 					}
+					startPos := 0.0
+					if config.AutoResume {
+						startPos = resumeState.TimePos
+					}
+					m.prevState = m.state
+					m.hasPrevState = true
+					m.returnStateAfterPlayback = m.state
+					m.hasReturnState = true
 					m.state = StateLoadingTorrent
 					m.loadingSpinner = spinner.New(spinner.WithSpinner(m.loadingSpinner.Spinner), spinner.WithStyle(m.loadingSpinner.Style))
-					return m, tea.Batch(tea.ClearScreen, m.loadingSpinner.Tick, player.LaunchPlayerWithResume(target, resumeState.FileIndex, resumeState.Referer, resumeState.SubtitleURL, resumeState.TimePos))
+					return m, tea.Batch(tea.ClearScreen, m.loadingSpinner.Tick, player.LaunchPlayerWithResume(target, resumeState.FileIndex, resumeState.Referer, resumeState.SubtitleURL, startPos))
 				}
 			}
+
 		case "x", "X":
 			if m.state == StateSystemHealthCheck {
-				_ = config.ClearTorrentCache()
+				bittorrent.CloseGlobalEngine()
+				if err := config.ClearTorrentCache(); err != nil {
+					m.statusMessage = fmt.Sprintf("⚠ Cache clear partial: %v", err)
+				} else {
+					m.statusMessage = "✓ Torrent cache cleared"
+				}
+				m.refreshCachedState()
 				return m, nil
 			}
+
+		case "l", "L":
+			if m.state == StateSystemHealthCheck {
+				curGB := config.GetCacheLimitGB()
+				nextGB := 10
+				switch curGB {
+				case 10:
+					nextGB = 5
+				case 5:
+					nextGB = 2
+				case 2:
+					nextGB = 0
+				case 0:
+					nextGB = 10
+				default:
+					nextGB = 10
+				}
+				if err := config.SaveCacheLimitGB(nextGB); err != nil {
+					m.statusMessage = fmt.Sprintf("⚠ Failed to save cache limit: %v", err)
+				} else {
+					m.statusMessage = ""
+				}
+				return m, nil
+			}
+			if m.state == StateModeSelect {
+				if m.cursor == 2 {
+					m.cursor = 0
+				} else {
+					m.cursor++
+				}
+			}
+
+		case "w", "W":
+			if m.state == StateSystemHealthCheck {
+				if err := config.SaveWaylandCompat(!config.IsWaylandCompatEnabled()); err != nil {
+					m.statusMessage = fmt.Sprintf("⚠ Failed to save Wayland setting: %v", err)
+				} else {
+					m.statusMessage = ""
+				}
+				return m, nil
+			}
+
 		case "k", "K":
 			if m.state == StateSystemHealthCheck {
 				nextMode := "prompt"
@@ -215,63 +554,46 @@ func (m Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 				default:
 					nextMode = "prompt"
 				}
-				_ = config.SaveSkipIntroMode(nextMode)
+				if err := config.SaveSkipIntroMode(nextMode); err != nil {
+					m.statusMessage = fmt.Sprintf("⚠ Failed to save skip mode: %v", err)
+				} else {
+					m.statusMessage = ""
+				}
 				return m, nil
 			}
-		case "r", "R":
-			if m.state == StateSystemHealthCheck {
-				_ = config.SaveAutoResume(!config.AutoResume)
-				return m, nil
-			}
-		case "up":
-			if m.state != StateModeSelect && m.cursor > 0 {
-				m.cursor--
+			if m.state != StateSearch && m.state != StateSetupAPIKey && m.state != StateFrontPage {
+				return m.moveCursorUp(), nil
 			}
 
+		case "j", "J":
+			if m.state != StateSearch && m.state != StateSetupAPIKey && m.state != StateSystemHealthCheck && m.state != StateFrontPage {
+				return m.moveCursorDown(), nil
+			}
+
+		case "h", "H":
+			if m.state == StateModeSelect {
+				if m.cursor == 0 {
+					m.cursor = 2
+				} else {
+					m.cursor--
+				}
+			}
+
+		case "r", "R":
+			if m.state == StateSystemHealthCheck {
+				if err := config.SaveAutoResume(!config.AutoResume); err != nil {
+					m.statusMessage = fmt.Sprintf("⚠ Failed to save auto-resume: %v", err)
+				} else {
+					m.statusMessage = ""
+				}
+				return m, nil
+			}
+
+		case "up":
+			return m.moveCursorUp(), nil
+
 		case "down":
-			if m.state == StateAnimeTypeSelect && m.cursor < len(config.AnimeTypeOptions)-1 {
-				m.cursor++
-			}
-			if m.state == StateMovieSelect && m.cursor < len(m.cinemetaMovies)-1 {
-				m.cursor++
-			}
-			if m.state == StateTVShowSelect && m.cursor < len(m.tvShows)-1 {
-				m.cursor++
-			}
-			if m.state == StateTVSeasonSelect && m.cursor < len(m.tvSeasons)-1 {
-				m.cursor++
-			}
-			if m.state == StateQuality && m.cursor < len(config.QualityOptions)-1 {
-				m.cursor++
-			}
-			if m.state == StateList && m.cursor < m.totalMovies-1 {
-				m.cursor++
-			}
-			if m.state == StateTVFileSelect && m.cursor < len(m.tvFiles)-1 {
-				m.cursor++
-			}
-			// Anime specific downs
-			if m.state == StateAnimeSelect && m.cursor < len(m.animeList)-1 {
-				m.cursor++
-			}
-			if m.state == StateAnikotoShowSelect && m.cursor < len(m.anikotoShows)-1 {
-				m.cursor++
-			}
-			if m.state == StateAnikotoEpSelect && m.cursor < len(m.anikotoEpisodes)-1 {
-				m.cursor++
-			}
-			if m.state == StateAnikotoModeSelect && m.cursor < 1 { // 0: Sub, 1: Dub
-				m.cursor++
-			}
-			if m.state == StateAsianShowSelect && m.cursor < len(m.asianShows)-1 {
-				m.cursor++
-			}
-			if m.state == StateOriginSelect && m.cursor < 1 { // 0: Western, 1: Asian
-				m.cursor++
-			}
-			if m.state == StateAsianEpSelect && m.cursor < len(m.asianEpisodes)-1 {
-				m.cursor++
-			}
+			return m.moveCursorDown(), nil
 
 		case "left":
 			if m.state == StateModeSelect {
@@ -281,6 +603,7 @@ func (m Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 					m.cursor--
 				}
 			}
+
 		case "right":
 			if m.state == StateModeSelect {
 				if m.cursor == 2 {
@@ -289,9 +612,11 @@ func (m Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 					m.cursor++
 				}
 			}
+
 		case "enter":
 			switch m.state {
 			case StateSystemHealthCheck:
+				m.statusMessage = ""
 				m.state = StateFrontPage
 				return m, tea.ClearScreen
 
@@ -305,7 +630,12 @@ func (m Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 			case StateSetupAPIKey:
 				key := strings.TrimSpace(m.setupInput.Value())
 				if key != "" {
-					config.SaveConfig(key)
+					if err := config.SaveConfig(key); err != nil {
+						m.err = err
+						m.prevState = StateSetupAPIKey
+						m.hasPrevState = true
+						return m, nil
+					}
 					m.state = StateFrontPage
 					return m, tea.ClearScreen
 				}
@@ -316,6 +646,7 @@ func (m Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 				return m, tea.ClearScreen
 
 			case StateModeSelect:
+				m.textInput.SetValue("")
 				if m.cursor == 0 {
 					m.isTVShow, m.isAnime, m.isAsian = false, false, false
 					m.state = StateOriginSelect
@@ -332,15 +663,17 @@ func (m Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 			case StateOriginSelect:
 				if m.cursor == 0 {
 					if !m.health.HasProwlarr {
-						m.err = fmt.Errorf("Western Media is a NO GO without Prowlarr. Press [s] on main menu to auto-install")
-						m.state = StateModeSelect
+						m.err = fmt.Errorf("Western Media requires Prowlarr. Press [s] on the main menu to auto-install")
+						m.prevState = StateOriginSelect
+						m.hasPrevState = true
 						return m, nil
 					}
 					m.isAsian = false
 				} else {
 					if !m.health.HasBrowser {
-						m.err = fmt.Errorf("K-Drama requires Edge or Chrome installed. Press [s] on main menu to auto-install")
-						m.state = StateModeSelect
+						m.err = fmt.Errorf("K-Drama requires Edge or Chrome installed. Press [s] on the main menu to auto-install")
+						m.prevState = StateOriginSelect
+						m.hasPrevState = true
 						return m, nil
 					}
 					m.isAsian = true
@@ -356,8 +689,10 @@ func (m Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 				return m, nil
 
 			case StateSearch:
-				if m.textInput.Value() != "" {
+				if strings.TrimSpace(m.textInput.Value()) != "" {
 					rawInput := strings.TrimSpace(m.textInput.Value())
+					m.prevState = StateSearch
+					m.hasPrevState = true
 					m.cursor = 0
 					m.state = StateLoading
 					m.loadingSpinner = spinner.New(spinner.WithSpinner(m.loadingSpinner.Spinner), spinner.WithStyle(m.loadingSpinner.Style))
@@ -375,6 +710,8 @@ func (m Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 			case StateAsianShowSelect:
 				if len(m.asianShows) > 0 {
 					m.selectedAsianShow = m.asianShows[m.cursor]
+					m.prevState = StateAsianShowSelect
+					m.hasPrevState = true
 					m.cursor = 0
 					m.state = StateLoading
 					m.loadingSpinner = spinner.New(spinner.WithSpinner(m.loadingSpinner.Spinner), spinner.WithStyle(m.loadingSpinner.Style))
@@ -384,16 +721,19 @@ func (m Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 			case StateAsianEpSelect:
 				if len(m.asianEpisodes) > 0 {
 					chosenEp := m.asianEpisodes[m.cursor]
-					m.cursor = 0
+					m.prevState = StateAsianEpSelect
+					m.hasPrevState = true
+					m.returnStateAfterPlayback = StateAsianEpSelect
+					m.hasReturnState = true
 					m.state = StateLoading
 					m.loadingSpinner = spinner.New(spinner.WithSpinner(m.loadingSpinner.Spinner), spinner.WithStyle(m.loadingSpinner.Style))
 					return m, tea.Batch(m.loadingSpinner.Tick, player.FetchAsianStreamCmd(chosenEp.Link))
 				}
 
-			// --- Movie Logic Flow (Cinemeta) ---
 			case StateMovieSelect:
 				if len(m.cinemetaMovies) > 0 {
 					chosen := m.cinemetaMovies[m.cursor]
+					m.selectedMovieTitle = chosen.Name
 					year := chosen.Year
 					if year == "" {
 						year = chosen.ReleaseInfo
@@ -411,11 +751,12 @@ func (m Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 					return m, nil
 				}
 
-			// --- Anime Logic Flow (Anikoto Scraper) ---
 			case StateAnimeSelect:
 				if len(m.animeList) > 0 {
 					chosen := m.animeList[m.cursor]
 					m.selectedAnime = chosen
+					m.prevState = StateAnimeSelect
+					m.hasPrevState = true
 					m.cursor = 0
 					m.state = StateLoading
 					m.loadingSpinner = spinner.New(spinner.WithSpinner(m.loadingSpinner.Spinner), spinner.WithStyle(m.loadingSpinner.Style))
@@ -425,11 +766,14 @@ func (m Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 			case StateAnikotoShowSelect:
 				if len(m.anikotoShows) > 0 {
 					chosen := m.anikotoShows[m.cursor]
+					m.prevState = StateAnikotoShowSelect
+					m.hasPrevState = true
 					m.cursor = 0
 					m.state = StateLoading
 					m.loadingSpinner = spinner.New(spinner.WithSpinner(m.loadingSpinner.Spinner), spinner.WithStyle(m.loadingSpinner.Style))
 					return m, tea.Batch(m.loadingSpinner.Tick, player.FetchAnikotoEpisodesCmd(chosen.Slug))
 				}
+
 			case StateAnikotoEpSelect:
 				if len(m.anikotoEpisodes) > 0 {
 					m.anikotoSelectedEp = m.anikotoEpisodes[m.cursor]
@@ -437,30 +781,43 @@ func (m Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 					m.state = StateAnikotoModeSelect
 					return m, nil
 				}
+
 			case StateAnikotoModeSelect:
 				if m.cursor == 0 {
 					m.anikotoMode = "sub"
 				} else {
 					m.anikotoMode = "dub"
 				}
-				m.cursor = 0
+				m.prevState = StateAnikotoEpSelect
+				m.hasPrevState = true
+				m.returnStateAfterPlayback = StateAnikotoEpSelect
+				m.hasReturnState = true
+				// Restore cursor to selected episode so PlayerFinishedMsg advances the right episode
+				for idx, ep := range m.anikotoEpisodes {
+					if ep.ID == m.anikotoSelectedEp.ID {
+						m.cursor = idx
+						break
+					}
+				}
 				m.state = StateLoading
 				m.loadingSpinner = spinner.New(spinner.WithSpinner(m.loadingSpinner.Spinner), spinner.WithStyle(m.loadingSpinner.Style))
-				if m.selectedAnime.MalID > 0 {
-					go player.FetchAniSkip(m.selectedAnime.MalID, m.anikotoSelectedEp.Num)
-				}
-				return m, tea.Batch(m.loadingSpinner.Tick, player.RaceAnikotoStreamsCmd(m.anikotoSelectedEp.Token, m.anikotoMode, m.anikotoWatchURL))
+				return m, tea.Batch(
+					m.loadingSpinner.Tick,
+					resolveAnikotoWithSkipCmd(m.selectedAnime.MalID, m.anikotoSelectedEp.Num, m.anikotoSelectedEp.Token, m.anikotoMode, m.anikotoWatchURL),
+				)
 
-			// --- Western TV Logic Flow ---
 			case StateTVShowSelect:
 				if len(m.tvShows) > 0 {
 					chosen := m.tvShows[m.cursor]
 					m.selectedShow = chosen.Name
+					m.prevState = StateTVShowSelect
+					m.hasPrevState = true
 					m.cursor = 0
 					m.state = StateLoading
 					m.loadingSpinner = spinner.New(spinner.WithSpinner(m.loadingSpinner.Spinner), spinner.WithStyle(m.loadingSpinner.Style))
 					return m, tea.Batch(m.loadingSpinner.Tick, prowlarr.FetchTVSeasons(chosen.ID))
 				}
+
 			case StateTVSeasonSelect:
 				if len(m.tvSeasons) > 0 {
 					chosen := m.tvSeasons[m.cursor]
@@ -471,6 +828,7 @@ func (m Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 					m.state = StateQuality
 					return m, nil
 				}
+
 			case StateQuality:
 				m.qualityFilter = config.QualityOptions[m.cursor]
 				m.state = StateList
@@ -479,6 +837,7 @@ func (m Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 				m.cursor = 0
 				m.finishCounter = 0
 				return m, prowlarr.FetchIndexers
+
 			case StateList:
 				if m.totalMovies == 0 {
 					return m, nil
@@ -502,32 +861,47 @@ func (m Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 						break
 					}
 				}
+				if !found {
+					return m, nil
+				}
 
 				resolvedMagnet := prowlarr.ResolveProxyLink(chosen, m.isAnime)
 				if resolvedMagnet == "" {
-					return m, func() tea.Msg { return prowlarr.ErrMsg{Err: fmt.Errorf("failed to unmask link.")} }
+					m.err = fmt.Errorf("failed to unmask torrent link for %q", chosen.Title)
+					m.prevState = StateList
+					m.hasPrevState = true
+					return m, nil
 				}
 
 				if m.isTVShow {
 					m.selectedMagnet = resolvedMagnet
+					m.prevState = StateList
+					m.hasPrevState = true
 					m.state = StateLoading
 					m.loadingSpinner = spinner.New(spinner.WithSpinner(m.loadingSpinner.Spinner), spinner.WithStyle(m.loadingSpinner.Style))
-					m.tvEpisodes = nil // Clear old episodes
-					m.tvFiles = nil    // Clear old files
+					m.tvEpisodes = nil
+					m.tvFiles = nil
+					m.tvRawFiles = nil
 					return m, tea.Batch(m.loadingSpinner.Tick, prowlarr.FetchTVFiles(resolvedMagnet), prowlarr.FetchTVEpisodes(m.selectedSeasonID))
 				}
 
+				player.ResetSkipTimestamps()
+				m.prevState = StateList
+				m.hasPrevState = true
+				m.returnStateAfterPlayback = StateList
+				m.hasReturnState = true
 				m.state = StateLoadingTorrent
 				m.loadingSpinner = spinner.New(spinner.WithSpinner(m.loadingSpinner.Spinner), spinner.WithStyle(m.loadingSpinner.Style))
-				movieTitle := m.currentQuery
-				if m.cursor >= 0 && m.cursor < len(m.cinemetaMovies) && m.cinemetaMovies[m.cursor].Name != "" {
-					movieTitle = m.cinemetaMovies[m.cursor].Name
+				movieTitle := m.selectedMovieTitle
+				if movieTitle == "" {
+					movieTitle = m.currentQuery
 				}
 				_ = config.SaveResumeState(config.ResumeState{
 					MediaType: "movie",
 					Title:     movieTitle,
 					Target:    resolvedMagnet,
 				})
+				m.refreshCachedState()
 				return m, tea.Batch(tea.ClearScreen, m.loadingSpinner.Tick, player.LaunchPlayer(resolvedMagnet, "", "", ""))
 
 			case StateTVFileSelect:
@@ -536,31 +910,39 @@ func (m Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 					fields := strings.Fields(chosenLine)
 					if len(fields) > 0 {
 						targetIndex := fields[0]
+						epNum := extractEpisodeNum(chosenLine)
+						if epNum == 999999 {
+							epNum = 0
+						}
+						player.ResetSkipTimestamps()
+						m.prevState = StateTVFileSelect
+						m.hasPrevState = true
+						m.returnStateAfterPlayback = StateTVFileSelect
+						m.hasReturnState = true
 						m.state = StateLoadingTorrent
 						m.loadingSpinner = spinner.New(spinner.WithSpinner(m.loadingSpinner.Spinner), spinner.WithStyle(m.loadingSpinner.Style))
 						_ = config.SaveResumeState(config.ResumeState{
 							MediaType:    "tv",
 							Title:        m.selectedShow,
 							Season:       m.selectedSeason,
+							Episode:      epNum,
 							EpisodeTitle: chosenLine,
 							Target:       m.selectedMagnet,
 							FileIndex:    targetIndex,
 						})
+						m.refreshCachedState()
 						return m, tea.Batch(tea.ClearScreen, m.loadingSpinner.Tick, player.LaunchPlayer(m.selectedMagnet, targetIndex, "", ""))
 					}
 				}
 			}
+
 		case "backspace":
 			if m.state == StateSearch {
 				if len(m.textInput.Value()) == 0 {
-					if m.isAnime {
-						m.state = StateAnimeTypeSelect
-						m.cursor = 0
-					} else {
-						m.state = StateOriginSelect
-						m.cursor = 0
-					}
+					return m.goBackOneScreen()
 				}
+			} else if m.state == StateSetupAPIKey {
+				// Let textinput handle backspace
 			} else if m.state == StateTVFileSelect && len(m.tvFileSearch) > 0 {
 				m.tvFileSearch = m.tvFileSearch[:len(m.tvFileSearch)-1]
 				m = m.updateTVFileCursor()
@@ -568,88 +950,43 @@ func (m Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 				m.dbMatchSearch = m.dbMatchSearch[:len(m.dbMatchSearch)-1]
 				m = m.updateDBMatchCursor()
 			} else {
-				m.dbMatchSearch = ""
-				m.tvFileSearch = ""
-				switch m.state {
-				case StateOriginSelect:
-					m.state = StateModeSelect
-					if m.isTVShow {
-						m.cursor = 1
-					} else {
-						m.cursor = 0
-					}
-				case StateAnimeTypeSelect:
-					m.state = StateModeSelect
-					m.cursor = 2
-				case StateMovieSelect, StateTVShowSelect, StateAnimeSelect:
-					m.state = StateSearch
-					m.cursor = 0
-				case StateQuality:
-					if m.isTVShow {
-						m.state = StateTVSeasonSelect
-					} else {
-						m.state = StateMovieSelect
-					}
-					m.cursor = 0
-				case StateList:
-					m.state = StateQuality
-					m.cursor = 0
-				case StateTVSeasonSelect:
-					m.state = StateTVShowSelect
-					m.cursor = 0
-				case StateTVFileSelect:
-					m.state = StateList
-					m.cursor = 0
-				case StateAnikotoShowSelect:
-					m.state = StateAnimeSelect
-					m.cursor = 0
-				case StateAnikotoEpSelect:
-					m.state = StateAnikotoShowSelect
-					m.cursor = 0
-				case StateAnikotoModeSelect:
-					m.state = StateAnikotoEpSelect
-					m.cursor = 0
-				case StateAsianShowSelect:
-					m.state = StateSearch
-					m.cursor = 0
-				case StateAsianEpSelect:
-					m.state = StateAsianShowSelect
-					m.cursor = 0
-				}
+				return m.goBackOneScreen()
 			}
+
 		case "0", "1", "2", "3", "4", "5", "6", "7", "8", "9":
 			if m.state == StateSystemHealthCheck {
-				if msg.String() == "1" {
+				if key == "1" {
 					m.state = StateInstallingDependencies
 					m.installProgress = "Starting auto-installer..."
 					m.installErr = nil
 					m.installComplete = false
 					m.installChan = make(chan string, 10)
 					return m, tea.Batch(tea.ClearScreen, m.loadingSpinner.Tick, startAutoInstallCmd(m.installChan), waitForInstallProgress(m.installChan))
-				} else if msg.String() == "2" {
+				} else if key == "2" {
+					m.statusMessage = ""
 					m.state = StateFrontPage
 					return m, tea.ClearScreen
 				}
 			} else if m.state == StateInstallingDependencies && m.installComplete {
-				if msg.String() == "1" && m.installErr != nil {
+				if key == "1" && m.installErr != nil {
 					m.state = StateInstallingDependencies
 					m.installProgress = "Retrying auto-installer..."
 					m.installErr = nil
 					m.installComplete = false
 					m.installChan = make(chan string, 10)
 					return m, tea.Batch(tea.ClearScreen, m.loadingSpinner.Tick, startAutoInstallCmd(m.installChan), waitForInstallProgress(m.installChan))
-				} else if msg.String() == "2" {
+				} else if key == "2" {
 					m.state = StateFrontPage
 					return m, tea.ClearScreen
 				}
 			} else if m.state == StateTVFileSelect {
-				if len(m.tvFileSearch) < 4 { // Prevent infinite typing
-					m.tvFileSearch += msg.String()
+				if len(m.tvFileSearch) < 4 {
+					m.tvFileSearch += key
 					m = m.updateTVFileCursor()
 				}
 			} else if m.state == StateMovieSelect || m.state == StateTVShowSelect || m.state == StateAnimeSelect || m.state == StateAnikotoShowSelect || m.state == StateAnikotoEpSelect || m.state == StateAsianShowSelect || m.state == StateAsianEpSelect {
 				if len(m.dbMatchSearch) < 4 {
-					m.dbMatchSearch += msg.String()
+					m.dbMatchSearch += key
 					m = m.updateDBMatchCursor()
 				}
 			}
@@ -660,27 +997,36 @@ func (m Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		m.state = StateMovieSelect
 		m.cursor = 0
 		return m, nil
+
 	case prowlarr.AnimeMsg:
 		m.animeList = msg
 		m.state = StateAnimeSelect
 		m.cursor = 0
 		return m, nil
+
 	case player.AnikotoShowsMsg:
 		m.anikotoShows = msg
 		m.state = StateAnikotoShowSelect
 		m.cursor = 0
 		m.dbMatchSearch = ""
 		return m, nil
+
 	case player.AnikotoEpsMsg:
 		m.anikotoEpisodes = msg.Eps
 		m.anikotoWatchURL = msg.WatchURL
 		m.state = StateAnikotoEpSelect
-		m.cursor = 0
 		m.dbMatchSearch = ""
+		m.cursor = firstUnwatchedIndex(len(m.anikotoEpisodes), func(i int) bool {
+			return config.IsEpisodeWatched(fmt.Sprintf("anime:%s:ep%s", m.anikotoWatchURL, m.anikotoEpisodes[i].Num))
+		})
 		return m, nil
 
 	case player.AnikotoStreamMsg:
 		proxyURL := player.GlobalProxy.Register(msg.M3u8URL, msg.Referer)
+		m.prevState = StateAnikotoEpSelect
+		m.hasPrevState = true
+		m.returnStateAfterPlayback = StateAnikotoEpSelect
+		m.hasReturnState = true
 		m.state = StateLoadingTorrent
 		m.loadingSpinner = spinner.New(spinner.WithSpinner(m.loadingSpinner.Spinner), spinner.WithStyle(m.loadingSpinner.Style))
 		animeTitle := m.selectedAnime.Title
@@ -695,6 +1041,7 @@ func (m Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 			Referer:      msg.Referer,
 			SubtitleURL:  msg.SubtitleURL,
 		})
+		m.refreshCachedState()
 		return m, tea.Batch(tea.ClearScreen, m.loadingSpinner.Tick, player.LaunchPlayer(proxyURL, "", msg.Referer, msg.SubtitleURL))
 
 	case player.AsianShowsMsg:
@@ -706,6 +1053,11 @@ func (m Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 
 	case player.AsianEpisodesMsg:
 		if msg.Type == "movie" {
+			player.ResetSkipTimestamps()
+			m.prevState = StateAsianShowSelect
+			m.hasPrevState = true
+			m.returnStateAfterPlayback = StateAsianShowSelect
+			m.hasReturnState = true
 			m.state = StateLoading
 			m.loadingSpinner = spinner.New(spinner.WithSpinner(m.loadingSpinner.Spinner), spinner.WithStyle(m.loadingSpinner.Style))
 			return m, tea.Batch(m.loadingSpinner.Tick, player.FetchAsianStreamCmd(msg.WatchURL))
@@ -713,15 +1065,29 @@ func (m Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		m.asianEpisodes = msg.Eps
 		m.asianWatchURL = msg.WatchURL
 		m.state = StateAsianEpSelect
-		m.cursor = 0
 		m.dbMatchSearch = ""
+		m.cursor = firstUnwatchedIndex(len(m.asianEpisodes), func(i int) bool {
+			return config.IsEpisodeWatched(fmt.Sprintf("asian:%s:%s", m.selectedAsianShow.Title, m.asianEpisodes[i].Title))
+		})
 		return m, nil
 
 	case player.AsianStreamMsg:
+		player.ResetSkipTimestamps()
+		if m.isTVShow {
+			m.prevState = StateAsianEpSelect
+			m.hasPrevState = true
+			m.returnStateAfterPlayback = StateAsianEpSelect
+			m.hasReturnState = true
+		} else {
+			m.prevState = StateAsianShowSelect
+			m.hasPrevState = true
+			m.returnStateAfterPlayback = StateAsianShowSelect
+			m.hasReturnState = true
+		}
 		m.state = StateLoadingTorrent
 		m.loadingSpinner = spinner.New(spinner.WithSpinner(m.loadingSpinner.Spinner), spinner.WithStyle(m.loadingSpinner.Style))
 		epTitle := ""
-		if m.cursor >= 0 && m.cursor < len(m.asianEpisodes) {
+		if m.isTVShow && m.cursor >= 0 && m.cursor < len(m.asianEpisodes) {
 			epTitle = m.asianEpisodes[m.cursor].Title
 		}
 		_ = config.SaveResumeState(config.ResumeState{
@@ -732,6 +1098,7 @@ func (m Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 			Referer:      msg.Referer,
 			SubtitleURL:  msg.SubtitleURL,
 		})
+		m.refreshCachedState()
 		return m, tea.Batch(tea.ClearScreen, m.loadingSpinner.Tick, player.LaunchPlayer(msg.StreamURL, "", msg.Referer, msg.SubtitleURL))
 
 	case prowlarr.TvShowsMsg:
@@ -739,22 +1106,31 @@ func (m Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		m.state = StateTVShowSelect
 		m.cursor = 0
 		return m, nil
+
 	case prowlarr.TvSeasonsMsg:
 		m.tvSeasons = msg
 		m.state = StateTVSeasonSelect
 		m.cursor = 0
 		return m, nil
+
 	case prowlarr.TvEpisodesMsg:
 		m.tvEpisodes = msg
 		if len(m.tvRawFiles) > 0 {
 			m.tvFiles = simplifyTVFiles(m.tvRawFiles, m.tvEpisodes)
+			m.cursor = firstUnwatchedIndex(len(m.tvFiles), func(i int) bool {
+				return config.IsEpisodeWatched(fmt.Sprintf("tv:%s:s%02d:%s", m.selectedShow, m.selectedSeason, m.tvFiles[i]))
+			})
 		}
 		return m, nil
+
 	case prowlarr.TvFilesMsg:
 		m.tvRawFiles = msg
 		m.tvFiles = simplifyTVFiles(msg, m.tvEpisodes)
 		m.state = StateTVFileSelect
-		m.cursor = 0
+		m.tvFileSearch = ""
+		m.cursor = firstUnwatchedIndex(len(m.tvFiles), func(i int) bool {
+			return config.IsEpisodeWatched(fmt.Sprintf("tv:%s:s%02d:%s", m.selectedShow, m.selectedSeason, m.tvFiles[i]))
+		})
 		return m, nil
 
 	case []prowlarr.Indexer:
@@ -1023,7 +1399,7 @@ func (m Model) updateDBMatchCursor() Model {
 		} else if m.state == StateAsianEpSelect {
 			maxIdx = len(m.asianEpisodes) - 1
 		}
-		
+
 		if target < 0 {
 			target = 0
 		}

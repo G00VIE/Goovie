@@ -23,6 +23,10 @@ func TestCheckSystemHealth(t *testing.T) {
 }
 
 func TestPreseedProwlarrConfig(t *testing.T) {
+	home := t.TempDir()
+	t.Setenv("HOME", home)
+	t.Setenv("USERPROFILE", home)
+
 	key, err := PreseedProwlarrConfig()
 	if err != nil {
 		t.Fatalf("PreseedProwlarrConfig returned error: %v", err)

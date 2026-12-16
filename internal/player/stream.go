@@ -13,6 +13,7 @@ import (
 	"os/exec"
 	"path/filepath"
 	"regexp"
+	"runtime"
 	"strconv"
 	"strings"
 	"sync"
@@ -32,6 +33,8 @@ var GlobalProxy *VibeProxy
 
 var pngIENDMarker = []byte{0x49, 0x45, 0x4E, 0x44, 0xAE, 0x42, 0x60, 0x82}
 
+const maxProxySessions = 32
+
 type VibeSegment struct{ URL string }
 type VibeSession struct {
 	MasterURL   string
@@ -42,22 +45,77 @@ type VibeSession struct {
 	Mu          sync.Mutex
 }
 type VibeProxy struct {
-	BaseURL  string
-	Sessions map[string]*VibeSession
-	Mu       sync.Mutex
-	server   *http.Server
-	listener net.Listener
+	BaseURL      string
+	Sessions     map[string]*VibeSession
+	SessionOrder []string
+	Mu           sync.Mutex
+	server       *http.Server
+	listener     net.Listener
+	httpClient   *http.Client
 }
 
 type PlayerFinishedMsg struct {
 	Err error
 }
 
+var (
+	activeProcMu      sync.Mutex
+	activePlayerCmd   *exec.Cmd
+	activeStreamSess  *bittorrent.StreamSession
+	activePlayerCancel context.CancelFunc
+)
+
+// KillActivePlayer terminates any currently running MPV instance and closes its stream session.
+func KillActivePlayer() {
+	activeProcMu.Lock()
+	cancel := activePlayerCancel
+	cmd := activePlayerCmd
+	sess := activeStreamSess
+	activeProcMu.Unlock()
+
+	if cancel != nil {
+		cancel()
+	}
+	if cmd != nil && cmd.Process != nil {
+		_ = cmd.Process.Kill()
+	}
+	if sess != nil {
+		sess.Close()
+	}
+}
+
+func (p *VibeProxy) client() *http.Client {
+	if p.httpClient != nil {
+		return p.httpClient
+	}
+	return &http.Client{
+		Timeout: 15 * time.Second,
+		Transport: &http.Transport{
+			MaxIdleConns:        64,
+			MaxIdleConnsPerHost: 16,
+			IdleConnTimeout:     60 * time.Second,
+		},
+	}
+}
+
 func InitProxy() {
-	GlobalProxy = &VibeProxy{Sessions: make(map[string]*VibeSession)}
+	GlobalProxy = &VibeProxy{
+		Sessions: make(map[string]*VibeSession),
+		httpClient: &http.Client{
+			Timeout: 15 * time.Second,
+			Transport: &http.Transport{
+				MaxIdleConns:        64,
+				MaxIdleConnsPerHost: 16,
+				IdleConnTimeout:     60 * time.Second,
+			},
+		},
+	}
 	mux := http.NewServeMux()
 	mux.HandleFunc("/stream/", GlobalProxy.handle)
-	server := &http.Server{Handler: mux}
+	server := &http.Server{
+		Handler:           mux,
+		ReadHeaderTimeout: 10 * time.Second,
+	}
 	listener, err := net.Listen("tcp", "127.0.0.1:0")
 	if err == nil {
 		GlobalProxy.server = server
@@ -104,16 +162,41 @@ func fetchHTTPWithReferer(client *http.Client, reqURL string, referer string) ([
 	return io.ReadAll(resp.Body)
 }
 
+func fetchHTTPWithRefererRetry(client *http.Client, reqURL string, referer string, attempts int) ([]byte, error) {
+	var lastErr error
+	for i := 0; i < attempts; i++ {
+		target := refreshCdnToken(reqURL)
+		data, err := fetchHTTPWithReferer(client, target, referer)
+		if err == nil {
+			return data, nil
+		}
+		lastErr = err
+		if i < attempts-1 {
+			time.Sleep(time.Duration(i+1) * 250 * time.Millisecond)
+		}
+	}
+	return nil, lastErr
+}
+
 func (p *VibeProxy) Register(masterURL, referer string) string {
 	seq := atomic.AddUint64(&proxySeq, 1)
 	id := fmt.Sprintf("%s-%x", strconv.FormatInt(time.Now().UnixNano(), 36), seq)
 	p.Mu.Lock()
+	if p.Sessions == nil {
+		p.Sessions = make(map[string]*VibeSession)
+	}
 	p.Sessions[id] = &VibeSession{
 		MasterURL:   masterURL,
 		Referer:     referer,
 		Variants:    make(map[string][]VibeSegment),
 		VariantURLs: make(map[string]string),
 		Keys:        make(map[string]string),
+	}
+	p.SessionOrder = append(p.SessionOrder, id)
+	for len(p.SessionOrder) > maxProxySessions {
+		evictID := p.SessionOrder[0]
+		p.SessionOrder = p.SessionOrder[1:]
+		delete(p.Sessions, evictID)
 	}
 	p.Mu.Unlock()
 	return p.BaseURL + "/stream/" + id + "/master.m3u8"
@@ -192,8 +275,7 @@ func writePlaylist(w http.ResponseWriter, body string) {
 }
 
 func (p *VibeProxy) serveMaster(w http.ResponseWriter, sessionID string, session *VibeSession) {
-	client := &http.Client{Timeout: 10 * time.Second}
-	bodyBytes, err := fetchHTTPWithReferer(client, session.MasterURL, session.Referer)
+	bodyBytes, err := fetchHTTPWithRefererRetry(p.client(), session.MasterURL, session.Referer, 2)
 	if err != nil {
 		http.Error(w, err.Error(), http.StatusBadGateway)
 		return
@@ -253,8 +335,7 @@ func (p *VibeProxy) serveVariant(w http.ResponseWriter, sessionID string, sessio
 		variantURL = resolvePlaylistURL(session.MasterURL, variantName)
 	}
 
-	client := &http.Client{Timeout: 10 * time.Second}
-	bodyBytes, err := fetchHTTPWithReferer(client, variantURL, session.Referer)
+	bodyBytes, err := fetchHTTPWithRefererRetry(p.client(), variantURL, session.Referer, 2)
 	if err != nil {
 		http.Error(w, err.Error(), http.StatusBadGateway)
 		return
@@ -320,8 +401,7 @@ func (p *VibeProxy) serveSegment(w http.ResponseWriter, r *http.Request, session
 		return
 	}
 
-	client := &http.Client{Timeout: 15 * time.Second}
-	data, err := fetchHTTPWithReferer(client, segments[index].URL, session.Referer)
+	data, err := fetchHTTPWithRefererRetry(p.client(), segments[index].URL, session.Referer, 3)
 	if err != nil {
 		http.Error(w, err.Error(), http.StatusBadGateway)
 		return
@@ -345,8 +425,7 @@ func (p *VibeProxy) serveKey(w http.ResponseWriter, r *http.Request, session *Vi
 		return
 	}
 
-	client := &http.Client{Timeout: 10 * time.Second}
-	data, err := fetchHTTPWithReferer(client, keyURL, session.Referer)
+	data, err := fetchHTTPWithRefererRetry(p.client(), keyURL, session.Referer, 2)
 	if err != nil {
 		http.Error(w, err.Error(), http.StatusBadGateway)
 		return
@@ -370,6 +449,14 @@ func EnsureMpvScript() string {
 	return ""
 }
 
+func isLinuxWayland() bool {
+	if runtime.GOOS != "linux" {
+		return false
+	}
+	return os.Getenv("WAYLAND_DISPLAY") != "" ||
+		strings.EqualFold(os.Getenv("XDG_SESSION_TYPE"), "wayland")
+}
+
 // BuildMpvArgs constructs standard streaming arguments for MPV with caching, anti-stutter flags, and skip script.
 func BuildMpvArgs(target string, cacheMB int, subtitleURL string, referer string) []string {
 	return BuildMpvArgsWithResume(target, cacheMB, subtitleURL, referer, 0)
@@ -391,11 +478,20 @@ func BuildMpvArgsWithResume(target string, cacheMB int, subtitleURL string, refe
 		"--cache=yes",
 		"--cache-secs=3600",
 		"--cache-pause=yes",
-		"--cache-pause-wait=15",
+		"--cache-pause-wait=4",
 		"--cache-pause-initial=yes",
+		"--stream-lavf-o=reconnect=1,reconnect_streamed=1,reconnect_on_network_error=1,reconnect_delay_max=5",
 		"--save-position-on-quit=yes",
 		"--sub-auto=fuzzy",
 		"--demuxer-mkv-subtitle-preroll=yes",
+	}
+
+	// Strictly Linux Wayland only: avoids Hyprland 1s fullscreen black screen and hidden-workspace cache stall
+	if isLinuxWayland() && config.IsWaylandCompatEnabled() {
+		args = append(args,
+			"--wayland-content-type=none",
+			"--wayland-internal-vsync=no",
+		)
 	}
 
 	if startPos > 0 {
@@ -408,15 +504,24 @@ func BuildMpvArgsWithResume(target string, cacheMB int, subtitleURL string, refe
 		if mode == "" {
 			mode = "prompt"
 		}
-		posFile := filepath.Join(config.GoovieDir(), "last_pos.json")
-		scriptOpts := fmt.Sprintf("goovie-skip_mode=%s,goovie-pos_file=%s", mode, posFile)
-		if ActiveSkipTimestamps.OpStart >= 0 && ActiveSkipTimestamps.OpEnd > ActiveSkipTimestamps.OpStart {
-			scriptOpts += fmt.Sprintf(",goovie-op_start=%.2f,goovie-op_end=%.2f", ActiveSkipTimestamps.OpStart, ActiveSkipTimestamps.OpEnd)
+		posFile := filepath.ToSlash(filepath.Join(config.GoovieDir(), "last_pos.json"))
+		args = append(args,
+			"--script-opts-append=goovie-skip_mode="+mode,
+			"--script-opts-append=goovie-pos_file="+posFile,
+		)
+		ts := GetSkipTimestamps()
+		if ts.OpStart >= 0 && ts.OpEnd > ts.OpStart {
+			args = append(args,
+				fmt.Sprintf("--script-opts-append=goovie-op_start=%.2f", ts.OpStart),
+				fmt.Sprintf("--script-opts-append=goovie-op_end=%.2f", ts.OpEnd),
+			)
 		}
-		if ActiveSkipTimestamps.EdStart >= 0 && ActiveSkipTimestamps.EdEnd > ActiveSkipTimestamps.EdStart {
-			scriptOpts += fmt.Sprintf(",goovie-ed_start=%.2f,goovie-ed_end=%.2f", ActiveSkipTimestamps.EdStart, ActiveSkipTimestamps.EdEnd)
+		if ts.EdStart >= 0 && ts.EdEnd > ts.EdStart {
+			args = append(args,
+				fmt.Sprintf("--script-opts-append=goovie-ed_start=%.2f", ts.EdStart),
+				fmt.Sprintf("--script-opts-append=goovie-ed_end=%.2f", ts.EdEnd),
+			)
 		}
-		args = append(args, "--script-opts="+scriptOpts)
 	}
 
 	if referer != "" {
@@ -427,6 +532,61 @@ func BuildMpvArgsWithResume(target string, cacheMB int, subtitleURL string, refe
 	}
 	args = append(args, target)
 	return args
+}
+
+// tailBuffer keeps only the last maxBytes written so mpv stderr errors are diagnosable without unbounded memory use.
+type tailBuffer struct {
+	mu  sync.Mutex
+	buf []byte
+	max int
+}
+
+func (tb *tailBuffer) Write(p []byte) (int, error) {
+	tb.mu.Lock()
+	defer tb.mu.Unlock()
+	tb.buf = append(tb.buf, p...)
+	if len(tb.buf) > tb.max {
+		tb.buf = append([]byte(nil), tb.buf[len(tb.buf)-tb.max:]...)
+	}
+	return len(p), nil
+}
+
+func (tb *tailBuffer) String() string {
+	tb.mu.Lock()
+	defer tb.mu.Unlock()
+	return strings.TrimSpace(string(tb.buf))
+}
+
+func runMpvCommand(mpvBin string, args []string) error {
+	c := exec.Command(mpvBin, args...)
+	stderrTail := &tailBuffer{max: 4096}
+	c.Stdout = io.Discard
+	c.Stderr = stderrTail
+
+	activeProcMu.Lock()
+	activePlayerCmd = c
+	activeProcMu.Unlock()
+
+	err := c.Run()
+
+	activeProcMu.Lock()
+	if activePlayerCmd == c {
+		activePlayerCmd = nil
+	}
+	activeProcMu.Unlock()
+
+	if err != nil {
+		msg := stderrTail.String()
+		if msg != "" {
+			lines := strings.Split(msg, "\n")
+			lastLine := strings.TrimSpace(lines[len(lines)-1])
+			if lastLine != "" {
+				return fmt.Errorf("%w (%s)", err, lastLine)
+			}
+		}
+		return err
+	}
+	return nil
 }
 
 func LaunchPlayer(target string, fileIndex string, referer string, subtitleURL string) tea.Cmd {
@@ -443,14 +603,9 @@ func LaunchPlayerWithResume(target string, fileIndex string, referer string, sub
 	cacheMB := config.GetDownloadCacheMB()
 
 	if strings.HasPrefix(target, "http") {
-		// Anime/direct path uses pure mpv with caching and skip script
 		args := BuildMpvArgsWithResume(target, cacheMB, subtitleURL, referer, startPos)
-		c := exec.Command(mpvBin, args...)
-		c.Stdout = io.Discard
-		c.Stderr = io.Discard
 		return func() tea.Msg {
-			err := c.Run()
-			return PlayerFinishedMsg{Err: err}
+			return PlayerFinishedMsg{Err: runMpvCommand(mpvBin, args)}
 		}
 	}
 
@@ -462,7 +617,15 @@ func LaunchPlayerWithResume(target string, fileIndex string, referer string, sub
 		}
 
 		ctx, cancel := context.WithTimeout(context.Background(), 45*time.Second)
-		defer cancel()
+		activeProcMu.Lock()
+		activePlayerCancel = cancel
+		activeProcMu.Unlock()
+		defer func() {
+			cancel()
+			activeProcMu.Lock()
+			activePlayerCancel = nil
+			activeProcMu.Unlock()
+		}()
 
 		idx := -1
 		if fileIndex != "" {
@@ -473,13 +636,20 @@ func LaunchPlayerWithResume(target string, fileIndex string, referer string, sub
 		if err != nil {
 			return PlayerFinishedMsg{Err: fmt.Errorf("failed to start stream: %w", err)}
 		}
-		defer session.Close()
+
+		activeProcMu.Lock()
+		activeStreamSess = session
+		activeProcMu.Unlock()
+		defer func() {
+			session.Close()
+			activeProcMu.Lock()
+			if activeStreamSess == session {
+				activeStreamSess = nil
+			}
+			activeProcMu.Unlock()
+		}()
 
 		args := BuildMpvArgsWithResume(session.StreamURL, cacheMB, subtitleURL, referer, startPos)
-		c := exec.Command(mpvBin, args...)
-		c.Stdout = io.Discard
-		c.Stderr = io.Discard
-		err = c.Run()
-		return PlayerFinishedMsg{Err: err}
+		return PlayerFinishedMsg{Err: runMpvCommand(mpvBin, args)}
 	}
 }

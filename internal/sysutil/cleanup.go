@@ -29,19 +29,23 @@ func RemoveTempDir(path string) {
 	if path == "" {
 		return
 	}
-	for i := 0; i < 5; i++ {
+	for i := 0; i < 8; i++ {
 		err := os.RemoveAll(path)
 		if err == nil || os.IsNotExist(err) {
 			return
 		}
-		// On Windows, read-only attributes can block deletion; clear them before retry
-		_ = filepath.Walk(path, func(p string, info os.FileInfo, err error) error {
-			if err == nil {
-				_ = os.Chmod(p, 0666)
+		// Restore writable/traversable bits (0755 on dirs, 0666 on files) before retry
+		_ = filepath.Walk(path, func(p string, info os.FileInfo, walkErr error) error {
+			if walkErr == nil && info != nil {
+				if info.IsDir() {
+					_ = os.Chmod(p, 0755)
+				} else {
+					_ = os.Chmod(p, 0666)
+				}
 			}
 			return nil
 		})
-		time.Sleep(100 * time.Millisecond)
+		time.Sleep(125 * time.Millisecond)
 	}
 }
 

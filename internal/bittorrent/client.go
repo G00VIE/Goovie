@@ -5,6 +5,8 @@ import (
 	"io"
 	"log/slog"
 	"os"
+	"path/filepath"
+	"strings"
 	"sync"
 
 	"bubble-stream/internal/config"
@@ -49,11 +51,24 @@ func NewEngine() (*Engine, error) {
 	return NewEngineWithDir(config.TorrentCacheDir())
 }
 
-// NewEngineWithDir initializes a torrent engine using a specific base directory.
+// NewEngineWithDir initializes a torrent engine using a specific base directory and persistent piece completion.
 func NewEngineWithDir(dir string) (*Engine, error) {
 	if dir == "" {
 		dir = config.TorrentCacheDir()
 	}
+	return newEngine(filepath.Clean(dir), true)
+}
+
+// NewEphemeralEngine initializes an isolated torrent engine with in-memory piece completion
+// so metadata inspection never writes into or corrupts the persistent cache.
+func NewEphemeralEngine(dir string) (*Engine, error) {
+	if dir == "" {
+		return nil, fmt.Errorf("ephemeral engine requires a temp directory")
+	}
+	return newEngine(filepath.Clean(dir), false)
+}
+
+func newEngine(dir string, persistent bool) (*Engine, error) {
 	_ = os.MkdirAll(dir, 0755)
 
 	analog.DefaultHandler = analog.DiscardHandler
@@ -68,8 +83,14 @@ func NewEngineWithDir(dir string) (*Engine, error) {
 	cfg.Logger = discardLogger
 	cfg.Slogger = slog.New(slog.NewTextHandler(io.Discard, nil))
 
-	pc, err := storage.NewDefaultPieceCompletionForDir(dir)
-	if err != nil {
+	var pc storage.PieceCompletion
+	if persistent {
+		var err error
+		pc, err = storage.NewDefaultPieceCompletionForDir(dir)
+		if err != nil {
+			pc = storage.NewMapPieceCompletion()
+		}
+	} else {
 		pc = storage.NewMapPieceCompletion()
 	}
 
@@ -112,7 +133,23 @@ func NewEngineWithDir(dir string) (*Engine, error) {
 	}, nil
 }
 
-// DataDir returns the temporary storage directory for this engine.
+func addTorrentSource(cl *torrent.Client, source string) (*torrent.Torrent, error) {
+	trimmed := strings.TrimSpace(source)
+	if strings.HasPrefix(trimmed, "magnet:") {
+		t, err := cl.AddMagnet(trimmed)
+		if err != nil {
+			return nil, fmt.Errorf("invalid magnet link: %w", err)
+		}
+		return t, nil
+	}
+	t, err := cl.AddTorrentFromFile(trimmed)
+	if err != nil {
+		return nil, fmt.Errorf("invalid torrent file: %w", err)
+	}
+	return t, nil
+}
+
+// DataDir returns the storage directory for this engine.
 func (e *Engine) DataDir() string {
 	e.mu.Lock()
 	defer e.mu.Unlock()
@@ -160,6 +197,13 @@ func GetGlobalEngine() (*Engine, error) {
 	return globalEngine, nil
 }
 
+// HasGlobalEngine reports whether the singleton engine is currently initialized.
+func HasGlobalEngine() bool {
+	globalEngineMu.Lock()
+	defer globalEngineMu.Unlock()
+	return globalEngine != nil && globalEngine.Client() != nil
+}
+
 // CloseGlobalEngine shuts down the singleton engine if running.
 func CloseGlobalEngine() {
 	globalEngineMu.Lock()
@@ -169,4 +213,3 @@ func CloseGlobalEngine() {
 		globalEngine = nil
 	}
 }
-
