@@ -122,6 +122,7 @@ Standalone installs auto-update with SHA256 verification; package-manager instal
 
 - **Pure Go BitTorrent Engine** (`anacrolix/torrent`) — instant sequential streaming, persistent cache (`~/.goovie/torrent_cache/`), configurable buffer (150 MB – 1 GB) & LRU disk limit (`[l]`).
 - **Live Filtering & Sorting** — press `/` to filter any movie/show/episode/torrent list live, and `[t]` to sort by Seeders, Size ↑, Size ↓, or HEVC First.
+- **Multi-Show History Shelf & Trending** — keeps your last 15 watched shows/movies in `~/.goovie/history.json` (`[h]` to jump back in) and lets you press `[Tab]` on Search to browse Trending Movies, TV Shows, and Anime.
 - **Netflix-Style Skip Intro / Outro** — AniSkip API timestamps + embedded chapters + `+85s` smart jump (`[s]`) with instant undo (`[u]` / `[Backspace]`).
 - **Zero-Setup Anime & K-Drama** — pure Go AniList/Kitsu/Anikoto scrapers + headless Rod engine for Asian dramas.
 - **Wayland/Hyprland Ready** — auto-applies safe `mpv` flags on Linux Wayland (`[w]` toggle) to avoid fullscreen blanking & background cache stalls.
@@ -140,6 +141,8 @@ Standalone installs auto-update with SHA256 verification; package-manager instal
 | `↑` / `↓` (or `j` / `k`) | Navigate list items and search results |
 | `[Enter]` | Confirm selection / Play stream / Dismiss error |
 | `[c]` / `[C]` | **Resume Playback** (Home & Mode Select) • Cycle download cache buffer (Setup) |
+| `[h]` / `[H]` | Open **Watch History Shelf** (resume or remove up to 15 recent titles) |
+| `[Tab]` | Browse **Trending** Movies, TV Shows, or Anime directly from Search |
 | `[d]` / `[D]` | **Dismiss Continue Watching** banner |
 | `[s]` | Open **System Setup & Health** dashboard |
 | `[k]` / `[K]` | Toggle **Skip Intro Mode** (`Prompt` ➔ `Auto` ➔ `Off`) in Setup |
