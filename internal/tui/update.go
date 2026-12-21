@@ -16,6 +16,7 @@ import (
 	"bubble-stream/internal/prowlarr"
 	"bubble-stream/internal/sysutil"
 	"github.com/charmbracelet/bubbles/spinner"
+	"github.com/charmbracelet/bubbles/textinput"
 	tea "github.com/charmbracelet/bubbletea"
 )
 
@@ -44,6 +45,200 @@ func resolveAnikotoWithSkipCmd(malID int, epNum, epToken, mode, watchURL string)
 		}
 		return msg
 	}
+}
+
+func isFilterableState(state int) bool {
+	switch state {
+	case StateMovieSelect, StateTVShowSelect, StateAnimeSelect,
+		StateAnikotoShowSelect, StateAnikotoEpSelect,
+		StateAsianShowSelect, StateAsianEpSelect,
+		StateTVFileSelect, StateList:
+		return true
+	}
+	return false
+}
+
+func (m *Model) ensureFilterInput() {
+	if !m.filterInit {
+		m.filterInput = textinput.New()
+		m.filterInput.Placeholder = "Type to filter..."
+		m.filterInit = true
+	}
+}
+
+func (m *Model) clearFilter() {
+	m.ensureFilterInput()
+	m.filterActive = false
+	m.filterText = ""
+	m.filterInput.SetValue("")
+	m.filterInput.Blur()
+}
+
+func matchesFilter(text, filter string) bool {
+	if filter == "" {
+		return true
+	}
+	return strings.Contains(strings.ToLower(text), strings.ToLower(filter))
+}
+
+func filteredMovies(m Model) []prowlarr.CinemetaMovie {
+	if m.filterText == "" {
+		return m.cinemetaMovies
+	}
+	var out []prowlarr.CinemetaMovie
+	for _, item := range m.cinemetaMovies {
+		if matchesFilter(item.Name+" "+item.Year+" "+item.ReleaseInfo, m.filterText) {
+			out = append(out, item)
+		}
+	}
+	return out
+}
+
+func filteredTVShows(m Model) []prowlarr.TVMazeShow {
+	if m.filterText == "" {
+		return m.tvShows
+	}
+	var out []prowlarr.TVMazeShow
+	for _, item := range m.tvShows {
+		if matchesFilter(item.Name+" "+item.Premiered, m.filterText) {
+			out = append(out, item)
+		}
+	}
+	return out
+}
+
+func filteredAnime(m Model) []prowlarr.JikanAnime {
+	if m.filterText == "" {
+		return m.animeList
+	}
+	var out []prowlarr.JikanAnime
+	for _, item := range m.animeList {
+		if matchesFilter(item.Title+" "+item.Type, m.filterText) {
+			out = append(out, item)
+		}
+	}
+	return out
+}
+
+func filteredAnikotoShows(m Model) []player.ShowResult {
+	if m.filterText == "" {
+		return m.anikotoShows
+	}
+	var out []player.ShowResult
+	for _, item := range m.anikotoShows {
+		if matchesFilter(item.Title, m.filterText) {
+			out = append(out, item)
+		}
+	}
+	return out
+}
+
+func filteredAnikotoEps(m Model) []player.EpisodeResult {
+	if m.filterText == "" {
+		return m.anikotoEpisodes
+	}
+	var out []player.EpisodeResult
+	for _, item := range m.anikotoEpisodes {
+		if matchesFilter("Episode "+item.Num, m.filterText) {
+			out = append(out, item)
+		}
+	}
+	return out
+}
+
+func filteredAsianShows(m Model) []player.AsianShow {
+	if m.filterText == "" {
+		return m.asianShows
+	}
+	var out []player.AsianShow
+	for _, item := range m.asianShows {
+		if matchesFilter(item.Title+" "+item.Type, m.filterText) {
+			out = append(out, item)
+		}
+	}
+	return out
+}
+
+func filteredAsianEps(m Model) []player.AsianEpisode {
+	if m.filterText == "" {
+		return m.asianEpisodes
+	}
+	var out []player.AsianEpisode
+	for _, item := range m.asianEpisodes {
+		if matchesFilter("Episode "+item.Title, m.filterText) {
+			out = append(out, item)
+		}
+	}
+	return out
+}
+
+func filteredTVFiles(m Model) []string {
+	if m.filterText == "" {
+		return m.tvFiles
+	}
+	var out []string
+	for _, f := range m.tvFiles {
+		if matchesFilter(f, m.filterText) {
+			out = append(out, f)
+		}
+	}
+	return out
+}
+
+func isHEVCRelease(title string) bool {
+	t := strings.ToLower(title)
+	return strings.Contains(t, "x265") || strings.Contains(t, "hevc") || strings.Contains(t, "av1") || strings.Contains(t, "psa")
+}
+
+func sortModeLabel(mode int) string {
+	switch mode {
+	case SortBySizeAsc:
+		return "Size ↑"
+	case SortBySizeDesc:
+		return "Size ↓"
+	case SortByHEVC:
+		return "HEVC First"
+	default:
+		return "Seeders ↓"
+	}
+}
+
+func filteredGroups(m Model) ([]prowlarr.IndexerGroup, int) {
+	out := make([]prowlarr.IndexerGroup, 0, len(m.groups))
+	total := 0
+	for _, g := range m.groups {
+		gCopy := g
+		var matched []prowlarr.ProwlarrResult
+		for _, res := range g.Results {
+			if matchesFilter(res.Title+" "+g.Name, m.filterText) {
+				matched = append(matched, res)
+			}
+		}
+		sort.SliceStable(matched, func(i, j int) bool {
+			switch m.sortMode {
+			case SortBySizeAsc:
+				if matched[i].Size != matched[j].Size {
+					return matched[i].Size < matched[j].Size
+				}
+			case SortBySizeDesc:
+				if matched[i].Size != matched[j].Size {
+					return matched[i].Size > matched[j].Size
+				}
+			case SortByHEVC:
+				hi, hj := isHEVCRelease(matched[i].Title), isHEVCRelease(matched[j].Title)
+				if hi != hj {
+					return hi
+				}
+			}
+			return matched[i].Seeders > matched[j].Seeders
+		})
+		gCopy.Results = matched
+		if gCopy.Status == "Complete" {
+			total += len(matched)
+		}
+		out = append(out, gCopy)
+	}
+	return out, total
 }
 
 func firstUnwatchedIndex(count int, isWatched func(int) bool) int {
@@ -76,11 +271,11 @@ func (m Model) moveCursorDown() Model {
 			m.cursor++
 		}
 	case StateMovieSelect:
-		if m.cursor < len(m.cinemetaMovies)-1 {
+		if m.cursor < len(filteredMovies(m))-1 {
 			m.cursor++
 		}
 	case StateTVShowSelect:
-		if m.cursor < len(m.tvShows)-1 {
+		if m.cursor < len(filteredTVShows(m))-1 {
 			m.cursor++
 		}
 	case StateTVSeasonSelect:
@@ -92,23 +287,24 @@ func (m Model) moveCursorDown() Model {
 			m.cursor++
 		}
 	case StateList:
-		if m.cursor < m.totalMovies-1 {
+		_, total := filteredGroups(m)
+		if m.cursor < total-1 {
 			m.cursor++
 		}
 	case StateTVFileSelect:
-		if m.cursor < len(m.tvFiles)-1 {
+		if m.cursor < len(filteredTVFiles(m))-1 {
 			m.cursor++
 		}
 	case StateAnimeSelect:
-		if m.cursor < len(m.animeList)-1 {
+		if m.cursor < len(filteredAnime(m))-1 {
 			m.cursor++
 		}
 	case StateAnikotoShowSelect:
-		if m.cursor < len(m.anikotoShows)-1 {
+		if m.cursor < len(filteredAnikotoShows(m))-1 {
 			m.cursor++
 		}
 	case StateAnikotoEpSelect:
-		if m.cursor < len(m.anikotoEpisodes)-1 {
+		if m.cursor < len(filteredAnikotoEps(m))-1 {
 			m.cursor++
 		}
 	case StateAnikotoModeSelect:
@@ -116,7 +312,7 @@ func (m Model) moveCursorDown() Model {
 			m.cursor++
 		}
 	case StateAsianShowSelect:
-		if m.cursor < len(m.asianShows)-1 {
+		if m.cursor < len(filteredAsianShows(m))-1 {
 			m.cursor++
 		}
 	case StateOriginSelect:
@@ -124,7 +320,7 @@ func (m Model) moveCursorDown() Model {
 			m.cursor++
 		}
 	case StateAsianEpSelect:
-		if m.cursor < len(m.asianEpisodes)-1 {
+		if m.cursor < len(filteredAsianEps(m))-1 {
 			m.cursor++
 		}
 	}
@@ -135,6 +331,7 @@ func (m Model) goBackOneScreen() (Model, tea.Cmd) {
 	m.dbMatchSearch = ""
 	m.tvFileSearch = ""
 	m.statusMessage = ""
+	m.clearFilter()
 
 	switch m.state {
 	case StateSystemHealthCheck:
@@ -296,25 +493,28 @@ func (m Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 
 		switch targetReturn {
 		case StateAsianEpSelect:
-			if meaningfulWatch && m.cursor >= 0 && m.cursor < len(m.asianEpisodes) {
-				_ = config.MarkEpisodeWatched(fmt.Sprintf("asian:%s:%s", m.selectedAsianShow.Title, m.asianEpisodes[m.cursor].Title))
-				if m.cursor < len(m.asianEpisodes)-1 {
+			eps := filteredAsianEps(m)
+			if meaningfulWatch && m.cursor >= 0 && m.cursor < len(eps) {
+				_ = config.MarkEpisodeWatched(fmt.Sprintf("asian:%s:%s", m.selectedAsianShow.Title, eps[m.cursor].Title))
+				if m.cursor < len(eps)-1 {
 					m.cursor++
 				}
 			}
 			m.state = StateAsianEpSelect
 		case StateAnikotoEpSelect:
-			if meaningfulWatch && m.cursor >= 0 && m.cursor < len(m.anikotoEpisodes) {
-				_ = config.MarkEpisodeWatched(fmt.Sprintf("anime:%s:ep%s", m.anikotoWatchURL, m.anikotoEpisodes[m.cursor].Num))
-				if m.cursor < len(m.anikotoEpisodes)-1 {
+			eps := filteredAnikotoEps(m)
+			if meaningfulWatch && m.cursor >= 0 && m.cursor < len(eps) {
+				_ = config.MarkEpisodeWatched(fmt.Sprintf("anime:%s:ep%s", m.anikotoWatchURL, eps[m.cursor].Num))
+				if m.cursor < len(eps)-1 {
 					m.cursor++
 				}
 			}
 			m.state = StateAnikotoEpSelect
 		case StateTVFileSelect:
-			if meaningfulWatch && m.cursor >= 0 && m.cursor < len(m.tvFiles) {
-				_ = config.MarkEpisodeWatched(fmt.Sprintf("tv:%s:s%02d:%s", m.selectedShow, m.selectedSeason, m.tvFiles[m.cursor]))
-				if m.cursor < len(m.tvFiles)-1 {
+			files := filteredTVFiles(m)
+			if meaningfulWatch && m.cursor >= 0 && m.cursor < len(files) {
+				_ = config.MarkEpisodeWatched(fmt.Sprintf("tv:%s:s%02d:%s", m.selectedShow, m.selectedSeason, files[m.cursor]))
+				if m.cursor < len(files)-1 {
 					m.cursor++
 				}
 			}
@@ -410,8 +610,49 @@ func (m Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 			return m, nil
 		}
 
+		// Interactive '/' list filter input handling
+		if m.filterActive {
+			switch key {
+			case "esc":
+				m.clearFilter()
+				m.cursor = 0
+				return m, nil
+			case "enter":
+				m.filterActive = false
+				m.filterInput.Blur()
+				return m, nil
+			default:
+				var fCmd tea.Cmd
+				m.filterInput, fCmd = m.filterInput.Update(msg)
+				m.filterText = strings.TrimSpace(m.filterInput.Value())
+				m.cursor = 0
+				return m, fCmd
+			}
+		}
+
 		switch key {
+		case "/":
+			if isFilterableState(m.state) {
+				m.ensureFilterInput()
+				m.filterActive = true
+				m.filterInput.SetValue(m.filterText)
+				m.filterInput.Focus()
+				return m, nil
+			}
+
+		case "t", "T":
+			if m.state == StateList {
+				m.sortMode = (m.sortMode + 1) % 4
+				m.cursor = 0
+				return m, nil
+			}
+
 		case "esc":
+			if isFilterableState(m.state) && m.filterText != "" {
+				m.clearFilter()
+				m.cursor = 0
+				return m, nil
+			}
 			if m.state == StateFrontPage || m.state == StateSetupAPIKey {
 				return m, tea.Quit
 			}
@@ -708,8 +949,10 @@ func (m Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 				}
 
 			case StateAsianShowSelect:
-				if len(m.asianShows) > 0 {
-					m.selectedAsianShow = m.asianShows[m.cursor]
+				shows := filteredAsianShows(m)
+				if len(shows) > 0 && m.cursor < len(shows) {
+					m.selectedAsianShow = shows[m.cursor]
+					m.clearFilter()
 					m.prevState = StateAsianShowSelect
 					m.hasPrevState = true
 					m.cursor = 0
@@ -719,8 +962,9 @@ func (m Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 				}
 
 			case StateAsianEpSelect:
-				if len(m.asianEpisodes) > 0 {
-					chosenEp := m.asianEpisodes[m.cursor]
+				eps := filteredAsianEps(m)
+				if len(eps) > 0 && m.cursor < len(eps) {
+					chosenEp := eps[m.cursor]
 					m.prevState = StateAsianEpSelect
 					m.hasPrevState = true
 					m.returnStateAfterPlayback = StateAsianEpSelect
@@ -731,9 +975,11 @@ func (m Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 				}
 
 			case StateMovieSelect:
-				if len(m.cinemetaMovies) > 0 {
-					chosen := m.cinemetaMovies[m.cursor]
+				movies := filteredMovies(m)
+				if len(movies) > 0 && m.cursor < len(movies) {
+					chosen := movies[m.cursor]
 					m.selectedMovieTitle = chosen.Name
+					m.clearFilter()
 					year := chosen.Year
 					if year == "" {
 						year = chosen.ReleaseInfo
@@ -752,9 +998,11 @@ func (m Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 				}
 
 			case StateAnimeSelect:
-				if len(m.animeList) > 0 {
-					chosen := m.animeList[m.cursor]
+				animes := filteredAnime(m)
+				if len(animes) > 0 && m.cursor < len(animes) {
+					chosen := animes[m.cursor]
 					m.selectedAnime = chosen
+					m.clearFilter()
 					m.prevState = StateAnimeSelect
 					m.hasPrevState = true
 					m.cursor = 0
@@ -764,8 +1012,10 @@ func (m Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 				}
 
 			case StateAnikotoShowSelect:
-				if len(m.anikotoShows) > 0 {
-					chosen := m.anikotoShows[m.cursor]
+				shows := filteredAnikotoShows(m)
+				if len(shows) > 0 && m.cursor < len(shows) {
+					chosen := shows[m.cursor]
+					m.clearFilter()
 					m.prevState = StateAnikotoShowSelect
 					m.hasPrevState = true
 					m.cursor = 0
@@ -775,8 +1025,9 @@ func (m Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 				}
 
 			case StateAnikotoEpSelect:
-				if len(m.anikotoEpisodes) > 0 {
-					m.anikotoSelectedEp = m.anikotoEpisodes[m.cursor]
+				eps := filteredAnikotoEps(m)
+				if len(eps) > 0 && m.cursor < len(eps) {
+					m.anikotoSelectedEp = eps[m.cursor]
 					m.cursor = 0
 					m.state = StateAnikotoModeSelect
 					return m, nil
@@ -807,9 +1058,11 @@ func (m Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 				)
 
 			case StateTVShowSelect:
-				if len(m.tvShows) > 0 {
-					chosen := m.tvShows[m.cursor]
+				shows := filteredTVShows(m)
+				if len(shows) > 0 && m.cursor < len(shows) {
+					chosen := shows[m.cursor]
 					m.selectedShow = chosen.Name
+					m.clearFilter()
 					m.prevState = StateTVShowSelect
 					m.hasPrevState = true
 					m.cursor = 0
@@ -832,6 +1085,7 @@ func (m Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 			case StateQuality:
 				m.qualityFilter = config.QualityOptions[m.cursor]
 				m.state = StateList
+				m.clearFilter()
 				m.groups = []prowlarr.IndexerGroup{}
 				m.totalMovies = 0
 				m.cursor = 0
@@ -839,13 +1093,14 @@ func (m Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 				return m, prowlarr.FetchIndexers
 
 			case StateList:
-				if m.totalMovies == 0 {
+				groups, total := filteredGroups(m)
+				if total == 0 {
 					return m, nil
 				}
 				var chosen prowlarr.ProwlarrResult
 				movieCounter := 0
 				found := false
-				for _, g := range m.groups {
+				for _, g := range groups {
 					if g.Status == "No Matches" || (g.Status == "Complete" && len(g.Results) == 0) {
 						continue
 					}
@@ -875,6 +1130,7 @@ func (m Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 
 				if m.isTVShow {
 					m.selectedMagnet = resolvedMagnet
+					m.clearFilter()
 					m.prevState = StateList
 					m.hasPrevState = true
 					m.state = StateLoading
@@ -905,8 +1161,9 @@ func (m Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 				return m, tea.Batch(tea.ClearScreen, m.loadingSpinner.Tick, player.LaunchPlayer(resolvedMagnet, "", "", ""))
 
 			case StateTVFileSelect:
-				if len(m.tvFiles) > 0 {
-					chosenLine := m.tvFiles[m.cursor]
+				files := filteredTVFiles(m)
+				if len(files) > 0 && m.cursor < len(files) {
+					chosenLine := files[m.cursor]
 					fields := strings.Fields(chosenLine)
 					if len(fields) > 0 {
 						targetIndex := fields[0]
@@ -1354,9 +1611,10 @@ func (m Model) updateTVFileCursor() Model {
 	if m.tvFileSearch == "" {
 		return m
 	}
+	files := filteredTVFiles(m)
 	searchNum, err := strconv.Atoi(m.tvFileSearch)
 	if err == nil {
-		for i, f := range m.tvFiles {
+		for i, f := range files {
 			if extractEpisodeNum(f) == searchNum {
 				m.cursor = i
 				return m
@@ -1365,7 +1623,7 @@ func (m Model) updateTVFileCursor() Model {
 	}
 	searchPadded := fmt.Sprintf("Ep %02d", searchNum)
 	searchPlain := fmt.Sprintf("Ep %s", m.tvFileSearch)
-	for i, f := range m.tvFiles {
+	for i, f := range files {
 		lower := strings.ToLower(f)
 		if strings.Contains(lower, strings.ToLower(searchPadded)) || strings.Contains(lower, strings.ToLower(searchPlain)) {
 			m.cursor = i
@@ -1385,19 +1643,19 @@ func (m Model) updateDBMatchCursor() Model {
 		target := idx - 1 // 1-based index
 		maxIdx := 0
 		if m.state == StateMovieSelect {
-			maxIdx = len(m.cinemetaMovies) - 1
+			maxIdx = len(filteredMovies(m)) - 1
 		} else if m.state == StateTVShowSelect {
-			maxIdx = len(m.tvShows) - 1
+			maxIdx = len(filteredTVShows(m)) - 1
 		} else if m.state == StateAnimeSelect {
-			maxIdx = len(m.animeList) - 1
+			maxIdx = len(filteredAnime(m)) - 1
 		} else if m.state == StateAnikotoShowSelect {
-			maxIdx = len(m.anikotoShows) - 1
+			maxIdx = len(filteredAnikotoShows(m)) - 1
 		} else if m.state == StateAnikotoEpSelect {
-			maxIdx = len(m.anikotoEpisodes) - 1
+			maxIdx = len(filteredAnikotoEps(m)) - 1
 		} else if m.state == StateAsianShowSelect {
-			maxIdx = len(m.asianShows) - 1
+			maxIdx = len(filteredAsianShows(m)) - 1
 		} else if m.state == StateAsianEpSelect {
-			maxIdx = len(m.asianEpisodes) - 1
+			maxIdx = len(filteredAsianEps(m)) - 1
 		}
 
 		if target < 0 {

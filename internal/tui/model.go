@@ -80,6 +80,13 @@ const (
 	StateInstallingDependencies
 )
 
+const (
+	SortBySeeders = iota
+	SortBySizeAsc
+	SortBySizeDesc
+	SortByHEVC
+)
+
 type APIKeyStatusMsg struct {
 	Found bool
 }
@@ -163,6 +170,11 @@ type Model struct {
 	cacheSizeLoaded          bool
 
 	setupInput     textinput.Model
+	filterInput    textinput.Model
+	filterInit     bool
+	filterActive   bool
+	filterText     string
+	sortMode       int
 	loadingSpinner spinner.Model
 
 	cachedTitle      string
@@ -207,11 +219,15 @@ func checkSystemHealthCmd() tea.Cmd {
 
 // NewModel handles creation with existing state. It will be initialized from main.go
 func NewModel(ti textinput.Model, setupInput textinput.Model, s spinner.Model, imgMovies image.Image, imgTVShows image.Image, imgAnime image.Image, cachedTitle string, cachedFrontTitle string, cacheMovies map[int]map[bool]string, cacheTV map[int]map[bool]string, cacheAnime map[int]map[bool]string) Model {
+	fi := textinput.New()
+	fi.Placeholder = "Type to filter..."
 	return Model{
 		state:            StateCheckingAPIKey,
 		cursor:           1, // Default to TV SHOWS
 		textInput:        ti,
 		setupInput:       setupInput,
+		filterInput:      fi,
+		filterInit:       true,
 		loadingSpinner:   s,
 		imgMovies:        imgMovies,
 		imgTVShows:       imgTVShows,

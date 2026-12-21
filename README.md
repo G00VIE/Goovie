@@ -144,7 +144,9 @@ uvx goovie
 | `[w]` / `[W]` | Toggle **Wayland/Hyprland Fix** (Linux) in Setup & Health |
 | `[x]` / `[X]` | **Clear Persistent Torrent Cache** in Setup & Health |
 | `0` - `9` | Instant episode jump (type `12` in season menu to jump directly to Episode 12) |
-| `[Backspace]` / `[Esc]` | Go back to previous screen or cancel loading (`[Esc]` on Home screen exits) |
+| `/` | Live text filter across movies, shows, episodes, and torrent results |
+| `[t]` / `[T]` | Cycle torrent sort order (`Seeders ↓` ➔ `Size ↑` ➔ `Size ↓` ➔ `HEVC First`) |
+| `[Backspace]` / `[Esc]` | Go back to previous screen, clear filter, or cancel loading (`[Esc]` on Home screen exits) |
 | `[q]` / `[Ctrl+C]` | Exit cleanly (closes active player, proxies, and temp files) |
 
 ### In-Player (MPV) Video Controls
