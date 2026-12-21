@@ -18,25 +18,104 @@
 
 ---
 
+## Table of Contents
+
+- [Install in 10 Seconds (All One-Liners)](#install-in-10-seconds)
+  - [Windows](#windows)
+  - [macOS](#macos)
+  - [Linux (APT / DNF / Flatpak / Alpine / Arch)](#linux)
+  - [Python (`pipx` / `uvx` / `pip`) & Go](#python--go)
+  - [Updating Goovie](#updating-goovie)
+- [Highlights](#highlights)
+- [Controls & Keybindings](#controls--keybindings)
+- [System Requirements](#system-requirements)
+- [Manual Installation (mpv / Prowlarr / FlareSolverr)](#manual-installation)
+- [Building from Source](#building-from-source)
+- [Acknowledgements](#acknowledgements)
+
+---
+
 ## Install in 10 Seconds
 
-| Platform / Method | Command |
-| :--- | :--- |
-| **Python (`pipx` / `uvx`)** | `pipx install goovie` &nbsp;•&nbsp; `uvx goovie` |
-| **macOS / Linux (Homebrew)** | `brew install G00VIE/tap/goovie` |
-| **Windows (Scoop)** | `scoop bucket add goovie https://github.com/G00VIE/scoop-bucket && scoop install goovie` |
-| **Fedora / RHEL (DNF)** | `sudo curl -fsSL https://g00vie.github.io/packages/rpm/goovie.repo -o /etc/yum.repos.d/goovie.repo && sudo dnf install goovie` |
-| **Ubuntu / Debian (APT)** | `sudo curl -fsSL https://g00vie.github.io/packages/apt/goovie.list -o /etc/apt/sources.list.d/goovie.list && sudo apt update && sudo apt install goovie` |
-| **Linux / macOS (1-line script)** | `curl -fsSL https://raw.githubusercontent.com/G00VIE/Goovie/main/packaging/install.sh \| bash` |
-| **Windows (PowerShell)** | `irm https://raw.githubusercontent.com/G00VIE/Goovie/main/packaging/install.ps1 \| iex` |
-| **Flatpak (x86_64 bundle)** | `flatpak install --user goovie-x86_64.flatpak && flatpak run io.github.g00vie.Goovie` |
-| **Alpine (`.apk`) / Arch (`PKGBUILD`)** | Grab from [Releases](https://github.com/G00VIE/Goovie/releases/latest) • [`PKGBUILD`](https://github.com/G00VIE/Goovie/blob/main/packaging/aur/PKGBUILD) |
-
-> **System dependency (`mpv`):** Make sure `mpv` is installed (automatic with `.deb`/`.rpm`/`.apk`/`brew`):
+> **Note on `mpv`:** Goovie requires `mpv` for video playback (installed automatically with `brew`, `.deb`, `.rpm`, and Alpine `.apk`):
 > * **Ubuntu/Debian:** `sudo apt install mpv` • **Fedora:** `sudo dnf install mpv` • **Arch:** `sudo pacman -S mpv`
-> * **macOS:** `brew install mpv` • **Windows:** `winget install shinchiro.mpv` (or press `[1]` inside Goovie Setup!)
+> * **macOS:** `brew install mpv` • **Windows:** `winget install shinchiro.mpv` *(or press `[1]` inside Goovie Setup!)*
 
-**Updating:** Run `goovie --update` anytime (standalone installs auto-update with SHA256 verification; package-manager installs print the exact 1-line upgrade command). Goovie checks quietly at most once every 24 hours (toggle with `[v]` in Setup & Health).
+### Windows
+
+```powershell
+# Scoop (recommended package manager)
+scoop bucket add goovie https://github.com/G00VIE/scoop-bucket && scoop install goovie
+
+# PowerShell 1-line installer (SHA256 verified + adds to User PATH)
+irm https://raw.githubusercontent.com/G00VIE/Goovie/main/packaging/install.ps1 | iex
+
+# Direct .exe download (latest release)
+curl.exe -fsSL -o goovie.exe https://github.com/G00VIE/Goovie/releases/latest/download/goovie-windows-amd64.exe
+```
+
+### macOS
+
+```bash
+# Homebrew (installs mpv automatically)
+brew install G00VIE/tap/goovie
+
+# Universal 1-line installer (Apple Silicon & Intel, SHA256 verified)
+curl -fsSL https://raw.githubusercontent.com/G00VIE/Goovie/main/packaging/install.sh | bash
+```
+
+### Linux
+
+```bash
+# Universal 1-line installer (amd64 & arm64, SHA256 verified)
+curl -fsSL https://raw.githubusercontent.com/G00VIE/Goovie/main/packaging/install.sh | bash
+
+# Fedora / RHEL / openSUSE (DNF repo — auto-updates via dnf upgrade)
+sudo curl -fsSL https://g00vie.github.io/packages/rpm/goovie.repo -o /etc/yum.repos.d/goovie.repo && sudo dnf install -y goovie
+
+# Ubuntu / Debian (APT repo — auto-updates via apt upgrade)
+sudo curl -fsSL https://g00vie.github.io/packages/apt/goovie.list -o /etc/apt/sources.list.d/goovie.list && sudo apt update && sudo apt install -y goovie
+
+# Homebrew on Linux
+brew install G00VIE/tap/goovie
+
+# Flatpak (x86_64 self-hosted bundle)
+curl -fsSL -o goovie-x86_64.flatpak https://github.com/G00VIE/Goovie/releases/latest/download/goovie-x86_64.flatpak && flatpak install --user -y goovie-x86_64.flatpak && flatpak run io.github.g00vie.Goovie
+
+# Arch Linux (build from PKGBUILD)
+curl -fsSL -o PKGBUILD https://raw.githubusercontent.com/G00VIE/Goovie/main/packaging/aur/PKGBUILD && makepkg -si
+
+# Alpine Linux .apk (server/container package — NOT Android)
+VER=$(curl -fsSL https://api.github.com/repos/G00VIE/Goovie/releases/latest | sed -n 's/.*"tag_name": *"v\([^"]*\)".*/\1/p') && curl -fsSL -o goovie.apk "https://github.com/G00VIE/Goovie/releases/latest/download/goovie_${VER}_linux_amd64.apk" && sudo apk add --allow-untrusted ./goovie.apk
+```
+
+*(Direct `.deb` / `.rpm` / `.tar.gz` downloads for `amd64` and `arm64` are also attached to every [GitHub Release](https://github.com/G00VIE/Goovie/releases/latest).)*
+
+### Python & Go
+
+```bash
+# PyPI via pipx (isolated CLI install — works on Linux, macOS & Windows)
+pipx install goovie
+
+# Run instantly via uv without installing permanently
+uvx goovie
+
+# Standard pip install
+pip install goovie
+
+# Go toolchain (builds from source)
+go install github.com/G00VIE/Goovie/cmd/goovie@latest
+```
+
+### Updating Goovie
+
+Goovie gently checks for updates at most once every 24 hours (toggle with `[v]` in Setup & Health) and never interrupts playback. Run:
+
+```bash
+goovie --update
+```
+
+Standalone installs auto-update with SHA256 verification; package-manager installs print the exact 1-line upgrade command for `dnf`, `apt`, `brew`, `pipx`, `scoop`, `yay`, or `flatpak`.
 
 ---
 
