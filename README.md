@@ -42,6 +42,56 @@ Zero Node.js. Zero WebTorrent CLI bloat. Pure compiled Go power.
 
 ---
 
+## Installation
+
+### One-Line Installers (Recommended)
+
+**Linux & macOS** (verifies SHA256 checksum automatically):
+```bash
+curl -fsSL https://raw.githubusercontent.com/G00VIE/Goovie/main/packaging/install.sh | bash
+```
+
+**Windows (PowerShell)** (verifies SHA256 + adds `goovie` to User PATH):
+```powershell
+irm https://raw.githubusercontent.com/G00VIE/Goovie/main/packaging/install.ps1 | iex
+```
+
+### Linux Distro Packages (from [GitHub Releases](https://github.com/G00VIE/Goovie/releases))
+
+* **Debian / Ubuntu (`.deb`):**
+  ```bash
+  sudo apt install ./goovie_*_linux_amd64.deb
+  ```
+* **Fedora / RHEL / openSUSE (`.rpm`):**
+  ```bash
+  sudo dnf install ./goovie_*_linux_amd64.rpm
+  ```
+* **Alpine (`.apk`):**
+  ```bash
+  sudo apk add --allow-untrusted ./goovie_*_linux_amd64.apk
+  ```
+* **Arch Linux (AUR `PKGBUILD` in [`packaging/aur/PKGBUILD`](packaging/aur/PKGBUILD)):**
+  ```bash
+  makepkg -si
+  ```
+* **Flatpak (Self-Hosted Bundle):**
+  ```bash
+  flatpak install --user goovie-x86_64.flatpak
+  flatpak run io.github.g00vie.Goovie
+  ```
+
+### Python / `pip` (`pipx` / `uvx`)
+
+Goovie publishes pre-compiled binary wheels (no Go compiler required; ensure `mpv` is installed):
+```bash
+pipx install goovie
+# or run without installing permanently:
+uvx goovie
+```
+*(Or install directly from any GitHub Release `.whl` asset with `pip install <wheel-url>`.)*
+
+---
+
 ## Quickstart (Windows)
 
 1. Grab the latest `goovie.exe` from [Releases](https://github.com/G00VIE/Goovie/releases).

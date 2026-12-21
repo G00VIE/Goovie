@@ -1,0 +1,37 @@
+[
+  {
+    "tag": "v1.1.0",
+    "branch": "feat/v1.1-filter-sort",
+    "title": "Live List Filtering & Torrent Sorting"
+  },
+  {
+    "tag": "v1.2.0",
+    "branch": "feat/v1.2-history-trending",
+    "title": "Watch History Shelf & Trending Discovery"
+  },
+  {
+    "tag": "v1.3.0",
+    "branch": "feat/v1.3-mpv-ipc-hud",
+    "title": "Cross-Platform MPV IPC HUD & Seamless Next Episode"
+  },
+  {
+    "tag": "v1.4.0",
+    "branch": "feat/v1.4-auto-subtitles",
+    "title": "Automatic OpenSubtitles v3 Integration"
+  },
+  {
+    "tag": "v1.5.0",
+    "branch": "feat/v1.5-stremio-addons",
+    "title": "Stremio-Compatible Stream Addons"
+  },
+  {
+    "tag": "v1.6.0",
+    "branch": "feat/v1.6-debrid",
+    "title": "Real-Debrid & TorBox Instant HTTPS Streaming"
+  },
+  {
+    "tag": "v1.7.0",
+    "branch": "feat/v1.7-trakt-anilist",
+    "title": "AniList & Trakt Cloud Scrobbling"
+  }
+]
