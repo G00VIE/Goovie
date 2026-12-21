@@ -10,6 +10,7 @@ import hashlib
 import io
 import os
 import platform
+import re
 import shutil
 import stat
 import subprocess
@@ -88,7 +89,25 @@ def _normalize_pep440(version: str) -> str:
     return version.strip().lstrip("vV")
 
 
+def _rewrite_for_pypi(readme_text: str) -> str:
+    """Convert relative image/repo links into absolute GitHub URLs so PyPI renders cleanly."""
+    raw_base = f"https://raw.githubusercontent.com/G00VIE/Goovie/main/"
+    blob_base = f"https://github.com/G00VIE/Goovie/blob/main/"
+    text = re.sub(
+        r'src="(?!https?://|data:)([^"]+)"',
+        lambda m: f'src="{raw_base}{m.group(1).lstrip("./")}"',
+        readme_text,
+    )
+    text = re.sub(
+        r'\]\((?!https?://|mailto:|#)([^)]+)\)',
+        lambda m: f']({blob_base}{m.group(1).lstrip("./")})',
+        text,
+    )
+    return text
+
+
 def _build_metadata(version: str, readme_text: str) -> str:
+    readme_text = _rewrite_for_pypi(readme_text)
     headers = [
         "Metadata-Version: 2.1",
         f"Name: {DIST_NAME}",

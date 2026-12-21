@@ -1,31 +1,95 @@
 <p align="center">
-  <img src="internal/assets/logos/goovie_logo.gif" alt="Goovie Logo" width="600">
+  <img src="https://raw.githubusercontent.com/G00VIE/Goovie/main/internal/assets/logos/goovie_logo.gif" alt="Goovie Logo" width="600">
+</p>
+
+<p align="center">
+  <a href="https://github.com/G00VIE/Goovie/releases/latest"><img src="https://img.shields.io/github/v/release/G00VIE/Goovie?style=flat-square&color=7C3AED" alt="Latest Release"></a>
+  <a href="https://pypi.org/project/goovie/"><img src="https://img.shields.io/pypi/v/goovie?style=flat-square&color=2563EB" alt="PyPI Version"></a>
+  <a href="https://github.com/G00VIE/Goovie/actions/workflows/ci.yml"><img src="https://img.shields.io/github/actions/workflow/status/G00VIE/Goovie/ci.yml?branch=main&style=flat-square&label=CI" alt="CI Status"></a>
+  <a href="https://github.com/G00VIE/Goovie/blob/main/LICENSE"><img src="https://img.shields.io/github/license/G00VIE/Goovie?style=flat-square" alt="MIT License"></a>
+  <img src="https://img.shields.io/badge/Go-1.25+-00ADD8?style=flat-square&logo=go&logoColor=white" alt="Go 1.25+">
 </p>
 
 # Goovie
 
 > *"Because why wait 45 minutes for a torrent to download when you can just stream it immediately in terminal glory?"*
 
-**Goovie** is an ultra-fast, aesthetic terminal streaming suite written in 100% pure **Go**. Whether you want to channel your inner **Deadpool** for blockbuster movies, cook up some prestige television with **Heisenberg**, curse-spirit binge anime with **Itadori**, or cry your eyes out to your favorite **K-Drama**, Goovie hooks directly into your terminal and pipes live media into `mpv`.
-
-Zero Node.js. Zero WebTorrent CLI bloat. Pure compiled Go power.
+**Goovie** is a fast, aesthetic terminal streaming suite written in 100% pure **Go**. Stream **Movies**, **TV Shows**, **Anime**, and **K-Drama** straight from your terminal into `mpv` — zero Node.js, zero bloat.
 
 ---
 
-## Features That Slap
+## Install in 10 Seconds
 
-- **Pure Go BitTorrent Engine**: Built-in sequential torrent streaming powered by `anacrolix/torrent`. Starts playback within seconds using sequential piece prioritization, background sequential prefetching, aggressive peer unchoking, and multi-tracker announcements.
-- **Universal Netflix-Style Skip Intro / Outro**: On-screen prompts (`[S] Skip Intro`) or automated skipping powered by multi-tier intelligence: AniSkip API timestamps (with AniList `idMal` resolution), MKV/MP4 embedded chapters, unnamed chapter heuristics, and an +85s smart jump fallback with instant undo (`[U]` / `[Backspace]`). Zero crashes, even on un-tagged files.
-- **Configurable Download Cache Buffer**: Choose your buffer cushion in settings: 150 MB (~9 min), 256 MB (~16 min default), 512 MB (~32 min), or 1024 MB (full episode buffer). BitTorrent sequential readahead and MPV demuxer cache stay synchronized even while paused or backgrounded.
-- **Anti-Stutter, Reconnect & Wayland/Hyprland Suite**: MPV uses a responsive 4-second recharge window (`--cache-pause-wait=4`), automatic HTTP/stream reconnection (`--stream-lavf-o=reconnect=1,...`), and a live buffering HUD. On Linux Wayland/Hyprland, Goovie automatically enables Wayland-safe flags (`--wayland-content-type=none` and `--wayland-internal-vsync=no`, togglable via `[w]`) to prevent fullscreen blanking and workspace-switch cache stalls.
-- **Persistent Torrent Cache across Reboots**: Downloaded chunks are safely preserved in `~/.goovie/torrent_cache/` across restarts while metadata browsing runs in isolation so cached episodes stay intact. Configurable LRU disk quota (`2 GB`, `5 GB`, `10 GB` default, or `Clear on Exit` via `[l]`), plus 1-key manual cache clearing (`[x]`).
-- **Continue Watching (Pick Up Where You Left Off)**: Tracks playback timestamps in real-time (every 5 seconds, on seek/pause, and on shutdown). The home screen displays your active session with 1-key instant resume (`[c]`) or dismissal (`[d]`).
-- **Watch History & Binge Progression**: Automatically marks episodes watched (`[✓]`) after meaningful playback (`>= 75%` or `>= 5 min`) and positions your cursor on the next unwatched episode.
-- **Startup Health Check & Autonomous Setup**: Fresh PC? No problem. Goovie checks your setup on boot. Press `[ 1 ]` to auto-install MPV, Prowlarr, bypass browser login wizards, and auto-inject top indexers automatically.
-- **Zero-Setup Anime**: Powered by pure Go scrapers (AniList, Kitsu, and Anikoto). Works right out of the box with zero external indexers or torrent clients needed.
-- **Asian Drama & K-Drama Streaming**: Embedded headless Rod engine (runs right on your built-in Edge or Chrome) to scrape and stream drama episodes seamlessly.
-- **Zero Open Ports & Clean Shutdown**: When you exit or finish an episode, all streaming servers shut down tight, listeners are closed, and temporary scratch data is cleared cleanly.
-- **Aesthetic Bubble Tea TUI**: Retro ASCII banners, live spinners, dynamic camera navigation, and custom art for every genre.
+| Platform / Method | Command |
+| :--- | :--- |
+| **Python (`pipx` / `uvx`)** | `pipx install goovie` &nbsp;•&nbsp; `uvx goovie` |
+| **macOS / Linux (Homebrew)** | `brew install G00VIE/tap/goovie` |
+| **Windows (Scoop)** | `scoop bucket add goovie https://github.com/G00VIE/scoop-bucket && scoop install goovie` |
+| **Fedora / RHEL (DNF)** | `sudo curl -fsSL https://g00vie.github.io/packages/rpm/goovie.repo -o /etc/yum.repos.d/goovie.repo && sudo dnf install goovie` |
+| **Ubuntu / Debian (APT)** | `sudo curl -fsSL https://g00vie.github.io/packages/apt/goovie.list -o /etc/apt/sources.list.d/goovie.list && sudo apt update && sudo apt install goovie` |
+| **Linux / macOS (1-line script)** | `curl -fsSL https://raw.githubusercontent.com/G00VIE/Goovie/main/packaging/install.sh \| bash` |
+| **Windows (PowerShell)** | `irm https://raw.githubusercontent.com/G00VIE/Goovie/main/packaging/install.ps1 \| iex` |
+| **Flatpak (x86_64 bundle)** | `flatpak install --user goovie-x86_64.flatpak && flatpak run io.github.g00vie.Goovie` |
+| **Alpine (`.apk`) / Arch (`PKGBUILD`)** | Grab from [Releases](https://github.com/G00VIE/Goovie/releases/latest) • [`PKGBUILD`](https://github.com/G00VIE/Goovie/blob/main/packaging/aur/PKGBUILD) |
+
+> **System dependency (`mpv`):** Make sure `mpv` is installed (automatic with `.deb`/`.rpm`/`.apk`/`brew`):
+> * **Ubuntu/Debian:** `sudo apt install mpv` • **Fedora:** `sudo dnf install mpv` • **Arch:** `sudo pacman -S mpv`
+> * **macOS:** `brew install mpv` • **Windows:** `winget install shinchiro.mpv` (or press `[1]` inside Goovie Setup!)
+
+**Updating:** Run `goovie --update` anytime (standalone installs auto-update with SHA256 verification; package-manager installs print the exact 1-line upgrade command). Goovie checks quietly at most once every 24 hours (toggle with `[v]` in Setup & Health).
+
+---
+
+## Highlights
+
+- **Pure Go BitTorrent Engine** (`anacrolix/torrent`) — instant sequential streaming, persistent cache (`~/.goovie/torrent_cache/`), configurable buffer (150 MB – 1 GB) & LRU disk limit (`[l]`).
+- **Live Filtering & Sorting** — press `/` to filter any movie/show/episode/torrent list live, and `[t]` to sort by Seeders, Size ↑, Size ↓, or HEVC First.
+- **Netflix-Style Skip Intro / Outro** — AniSkip API timestamps + embedded chapters + `+85s` smart jump (`[s]`) with instant undo (`[u]` / `[Backspace]`).
+- **Zero-Setup Anime & K-Drama** — pure Go AniList/Kitsu/Anikoto scrapers + headless Rod engine for Asian dramas.
+- **Wayland/Hyprland Ready** — auto-applies safe `mpv` flags on Linux Wayland (`[w]` toggle) to avoid fullscreen blanking & background cache stalls.
+- **1-Click Setup Dashboard (`[s]`)** — auto-installs `mpv`, Prowlarr, and top indexers on Windows, plus checks system health across platforms.
+
+---
+
+## Controls & Keybindings
+
+<details>
+<summary><b>Terminal UI Controls</b> (click to expand)</summary>
+
+| Keybinding | Action |
+| :--- | :--- |
+| `←` / `→` (or `h` / `l`) | Switch categories (Movies, TV Shows, Anime) |
+| `↑` / `↓` (or `j` / `k`) | Navigate list items and search results |
+| `[Enter]` | Confirm selection / Play stream / Dismiss error |
+| `[c]` / `[C]` | **Resume Playback** (Home & Mode Select) • Cycle download cache buffer (Setup) |
+| `[d]` / `[D]` | **Dismiss Continue Watching** banner |
+| `[s]` | Open **System Setup & Health** dashboard |
+| `[k]` / `[K]` | Toggle **Skip Intro Mode** (`Prompt` ➔ `Auto` ➔ `Off`) in Setup |
+| `[r]` / `[R]` | Toggle **Auto-Resume** in Setup |
+| `[v]` / `[V]` | Toggle **Update Notifications** in Setup |
+| `[l]` / `[L]` | Cycle **Disk Cache Limit** (`10 GB` ➔ `5 GB` ➔ `2 GB` ➔ `Clear on Exit`) in Setup |
+| `[w]` / `[W]` | Toggle **Wayland/Hyprland Fix** (Linux) in Setup |
+| `[x]` / `[X]` | **Clear Persistent Torrent Cache** in Setup |
+| `/` | Live text filter across movies, shows, episodes, and torrents |
+| `[t]` / `[T]` | Cycle torrent sort (`Seeders ↓` ➔ `Size ↑` ➔ `Size ↓` ➔ `HEVC First`) |
+| `0` - `9` | Instant episode jump (type `12` to jump to Episode 12) |
+| `[Backspace]` / `[Esc]` | Clear filter, go back, or cancel loading (`[Esc]` on Home exits) |
+| `[q]` / `[Ctrl+C]` | Exit cleanly |
+
+</details>
+
+<details>
+<summary><b>In-Player (MPV) Video Controls</b> (click to expand)</summary>
+
+| Keybinding | Action |
+| :--- | :--- |
+| `[S]` / `[s]` | **Skip Intro / Outro** (or smart +85s jump fallback) |
+| `[U]` / `[Backspace]` | **Instant Undo** jump |
+| `[I]` / `[i]` | Toggle **Live Stream Info & Cache HUD** |
+| `[Space]` | Pause / Resume playback |
+| `[q]` | Quit player (auto-saves exact resume timestamp) |
+
+</details>
 
 ---
 
@@ -34,142 +98,22 @@ Zero Node.js. Zero WebTorrent CLI bloat. Pure compiled Go power.
 | Media Category | Backend Engine | Requirements | Status |
 | :--- | :--- | :--- | :--- |
 | **Anime** | Pure Go + Anikoto + AniList | `mpv` | Ready out of the box |
-| **K-Drama / Asian Media** | Rod Headless Browser | `mpv` + Edge / Chrome | Ready on Windows (Edge pre-installed) |
+| **K-Drama / Asian Media** | Rod Headless Browser | `mpv` + Edge / Chrome | Ready on Windows (Edge built-in) |
 | **Western Movies & Shows** | Prowlarr + Pure Go BitTorrent | `mpv` + Prowlarr | Press `[ 1 ]` in setup to auto-install |
 
-> [!NOTE]
-> Prowlarr is required to index Western movies and TV shows. Anime and Asian drama streams work instantly without Prowlarr. If you want full access to Hollywood movies and TV shows, simply tap `[ 1 ]` on the setup screen to let Goovie handle the heavy lifting.
-
 ---
 
-## Installation
+<details>
+<summary><b>Windows 1-Click First-Run Setup</b> (click to expand)</summary>
 
-### One-Line Installers (Recommended)
+1. Install via Scoop or PowerShell above (or grab `goovie.exe` from [Releases](https://github.com/G00VIE/Goovie/releases/latest)).
+2. Run `goovie` in Windows Terminal / PowerShell.
+3. On first launch, press **`1`** to auto-install `mpv` and `Prowlarr` via `winget`, pre-seed auth config, and inject top public indexers.
 
-**Linux & macOS** (verifies SHA256 checksum automatically):
-```bash
-curl -fsSL https://raw.githubusercontent.com/G00VIE/Goovie/main/packaging/install.sh | bash
-```
+</details>
 
-**Windows (PowerShell)** (verifies SHA256 + adds `goovie` to User PATH):
-```powershell
-irm https://raw.githubusercontent.com/G00VIE/Goovie/main/packaging/install.ps1 | iex
-```
-
-### Linux Distro Packages (from [GitHub Releases](https://github.com/G00VIE/Goovie/releases))
-
-* **Debian / Ubuntu (`.deb`):**
-  ```bash
-  sudo apt install ./goovie_*_linux_amd64.deb
-  ```
-* **Fedora / RHEL / openSUSE (`.rpm`):**
-  ```bash
-  sudo dnf install ./goovie_*_linux_amd64.rpm
-  ```
-* **Alpine (`.apk`):**
-  ```bash
-  sudo apk add --allow-untrusted ./goovie_*_linux_amd64.apk
-  ```
-* **Arch Linux (AUR `PKGBUILD` in [`packaging/aur/PKGBUILD`](packaging/aur/PKGBUILD)):**
-  ```bash
-  makepkg -si
-  ```
-* **Flatpak (Self-Hosted Bundle):**
-  ```bash
-  flatpak install --user goovie-x86_64.flatpak
-  flatpak run io.github.g00vie.Goovie
-  ```
-
-### Python / `pip` (`pipx` / `uvx`)
-
-Goovie publishes pre-compiled binary wheels (no Go compiler required; ensure `mpv` is installed):
-```bash
-pipx install goovie
-# or run without installing permanently:
-uvx goovie
-```
-*(Or install directly from any GitHub Release `.whl` asset with `pip install <wheel-url>`.)*
-
-### Updating Goovie
-
-Goovie gently checks for updates at most once every 24 hours (togglable via `[v]` in Setup & Health) and never interrupts playback. Run:
-```bash
-goovie --update
-```
-to automatically upgrade standalone installs (with SHA256 verification) or get the exact upgrade command for `dnf`, `apt`, `brew`, `pipx`, `scoop`, `yay`, or `flatpak`.
-
----
-
-## Quickstart (Windows)
-
-1. Grab the latest `goovie.exe` from [Releases](https://github.com/G00VIE/Goovie/releases).
-2. Double-click or run in your favorite terminal (`wt`, PowerShell, Command Prompt):
-   ```powershell
-   .\goovie.exe
-   ```
-3. If it is your first run, the **Goovie System Setup & Health** dashboard will appear:
-   ```text
-   ═══════════════════ GOOVIE SYSTEM SETUP & HEALTH ═══════════════════
-
-     [✓ INSTALLED]  MPV Video Player
-     [✗ NOT FOUND]  Prowlarr Torrent Indexer
-         ↳ Western Media is a NO GO (Movies & TV shows disabled)
-     [✓ INSTALLED]  Browser Engine (Rod / Edge / Chrome for K-Drama)
-     [✓ BUILT-IN ]  Pure Go Anime Scraper (AniList / Kitsu / Anikoto)
-
-   ─────────────────────────────────────────────────────────────────────
-     Current Limitations:
-     • Western Media is a NO GO (Prowlarr missing)
-   ─────────────────────────────────────────────────────────────────────
-
-     [ 1 ] Auto-install everything (MPV + Prowlarr + Top Indexers)
-     [ 2 ] Continue to Goovie (Watch Anime + K-Drama)
-     [ q ] Quit
-   ```
-4. Press **`1`**:
-   - Downloads and installs `mpv` and `Prowlarr` via Windows Package Manager (`winget`).
-   - Pre-seeds Prowlarr configuration (`<AuthenticationMethod>None</AuthenticationMethod>`) so you never have to deal with browser login wizards.
-   - Auto-injects top public indexers (YTS, The Pirate Bay, LimeTorrents, EZTV, TorrentGalaxy).
-   - Done! You are ready to stream anything in existence.
-
----
-
-## Controls and Keybindings
-
-### Terminal UI Controls
-
-| Keybinding | Action |
-| :--- | :--- |
-| `←` / `→` (or `h` / `l`) | Switch categories (Movies, TV Shows, Anime) |
-| `↑` / `↓` (or `j` / `k`) | Navigate list items and search results |
-| `[Enter]` | Confirm selection / Play stream / Dismiss error |
-| `[c]` / `[C]` | **Resume Playback / Continue Watching** (Home screen & Mode Select) • Cycle download cache buffer (in Setup & Health) |
-| `[d]` / `[D]` | **Dismiss Continue Watching** banner and clear saved resume timestamp (Home screen & Mode Select) |
-| `[s]` | Open **System Setup & Health** dashboard anytime from menus |
-| `[k]` / `[K]` | Toggle **Skip Intro Mode** (`Netflix Prompt` ➔ `Auto-Skip` ➔ `Off`) in Setup & Health |
-| `[r]` / `[R]` | Toggle **Auto-Resume** in Setup & Health |
-| `[l]` / `[L]` | Cycle **Disk Cache Limit** (`10 GB` ➔ `5 GB` ➔ `2 GB` ➔ `Clear on Exit`) in Setup & Health |
-| `[w]` / `[W]` | Toggle **Wayland/Hyprland Fix** (Linux) in Setup & Health |
-| `[x]` / `[X]` | **Clear Persistent Torrent Cache** in Setup & Health |
-| `0` - `9` | Instant episode jump (type `12` in season menu to jump directly to Episode 12) |
-| `/` | Live text filter across movies, shows, episodes, and torrent results |
-| `[t]` / `[T]` | Cycle torrent sort order (`Seeders ↓` ➔ `Size ↑` ➔ `Size ↓` ➔ `HEVC First`) |
-| `[Backspace]` / `[Esc]` | Go back to previous screen, clear filter, or cancel loading (`[Esc]` on Home screen exits) |
-| `[q]` / `[Ctrl+C]` | Exit cleanly (closes active player, proxies, and temp files) |
-
-### In-Player (MPV) Video Controls
-
-| Keybinding | Action |
-| :--- | :--- |
-| `[S]` / `[s]` | **Skip Intro / Outro** (or trigger smart +85s jump if metadata is absent) |
-| `[U]` / `[Backspace]` | **Instant Undo** (reverts jump back to exact previous timestamp) |
-| `[I]` / `[i]` | Toggle **Live Stream Info & Cache HUD** (buffered megabytes, readahead time, positions) |
-| `[Space]` | Pause / Resume playback (triggers live buffering overlay during cache underruns) |
-| `[q]` | Quit player (automatically saves exact watch timestamp for instant continuation) |
-
----
-
-## Architecture and Data Flow
+<details>
+<summary><b>Architecture & Data Flow</b> (click to expand)</summary>
 
 ```mermaid
 flowchart TD
@@ -233,6 +177,8 @@ flowchart LR
 2. **Sequential Piece Prioritization**: Pieces are prioritized sequentially to allow immediate streaming without waiting for full torrent downloads.
 3. **Local HTTP Range Server**: Streams content directly into MPV over `127.0.0.1:0` with HTTP byte-range support for seeking.
 4. **Cache & Resource Management**: Downloaded chunks are preserved in persistent cache (`~/.goovie/torrent_cache/`) for instant re-watching or continuation, while network sockets and ephemeral streams are cleanly closed.
+
+</details>
 
 ---
 
