@@ -524,6 +524,10 @@ func (m Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		}
 		return m, tea.ClearScreen
 
+	case UpdateAvailableMsg:
+		m.updateInfo = msg.Info
+		return m, nil
+
 	case SystemHealthMsg:
 		m.health = msg.Health
 		m.refreshCachedState()
@@ -770,6 +774,16 @@ func (m Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 				} else {
 					m.cursor++
 				}
+			}
+
+		case "v", "V":
+			if m.state == StateSystemHealthCheck {
+				if err := config.SaveUpdateCheck(!config.IsUpdateCheckEnabled()); err != nil {
+					m.statusMessage = fmt.Sprintf("⚠ Failed to save update setting: %v", err)
+				} else {
+					m.statusMessage = ""
+				}
+				return m, nil
 			}
 
 		case "w", "W":

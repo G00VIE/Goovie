@@ -90,6 +90,14 @@ uvx goovie
 ```
 *(Or install directly from any GitHub Release `.whl` asset with `pip install <wheel-url>`.)*
 
+### Updating Goovie
+
+Goovie gently checks for updates at most once every 24 hours (togglable via `[v]` in Setup & Health) and never interrupts playback. Run:
+```bash
+goovie --update
+```
+to automatically upgrade standalone installs (with SHA256 verification) or get the exact upgrade command for `dnf`, `apt`, `brew`, `pipx`, `scoop`, `yay`, or `flatpak`.
+
 ---
 
 ## Quickstart (Windows)

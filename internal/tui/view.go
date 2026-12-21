@@ -613,6 +613,15 @@ func renderSystemHealthCheck(m Model) string {
 		limitView,
 	}
 
+	updateToggleView := fmt.Sprintf("  %s %s: ",
+		keyStyle.Render("[ v ]"), actionStyle.Render("Update Notifications "))
+	if config.IsUpdateCheckEnabled() {
+		updateToggleView += lipgloss.NewStyle().Foreground(lipgloss.Color("10")).Bold(true).Render("[✓ Enabled] ") + dimStyle.Render("[ Disabled ]")
+	} else {
+		updateToggleView += dimStyle.Render("[ Enabled ] ") + lipgloss.NewStyle().Foreground(lipgloss.Color("9")).Bold(true).Render("[✓ Disabled]")
+	}
+	rows = append(rows, updateToggleView)
+
 	if runtime.GOOS == "linux" {
 		waylandView := fmt.Sprintf("  %s %s: ",
 			keyStyle.Render("[ w ]"), actionStyle.Render("Wayland/Hyprland Fix "))
@@ -830,6 +839,13 @@ func (m Model) View() string {
 		)
 		if !m.health.AllReady() {
 			items = append(items, "\n\n", lipgloss.NewStyle().Foreground(lipgloss.Color("214")).Align(lipgloss.Center).Render("⚠️  Some components need setup. Press [ S ] for 1-Click Auto-Installer."))
+		}
+		if m.updateInfo != nil && m.updateInfo.Available {
+			updatePill := lipgloss.NewStyle().
+				Foreground(lipgloss.Color("117")).
+				Align(lipgloss.Center).
+				Render(fmt.Sprintf("✨ Update available: %s (current: %s)  •  run 'goovie --update'", m.updateInfo.LatestVersion, m.updateInfo.CurrentVersion))
+			items = append(items, "\n", updatePill)
 		}
 
 		finalUI := lipgloss.JoinVertical(lipgloss.Center, items...)

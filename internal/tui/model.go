@@ -1,6 +1,7 @@
 package tui
 
 import (
+	"context"
 	"image"
 	"math/rand"
 	"time"
@@ -9,10 +10,20 @@ import (
 	"bubble-stream/internal/player"
 	"bubble-stream/internal/prowlarr"
 	"bubble-stream/internal/sysutil"
+	"bubble-stream/internal/updater"
 	"github.com/charmbracelet/bubbles/spinner"
 	"github.com/charmbracelet/bubbles/textinput"
 	tea "github.com/charmbracelet/bubbletea"
 )
+
+var appVersion = "dev"
+
+// SetAppVersion passes the build version from main into the TUI for gentle update notices.
+func SetAppVersion(v string) {
+	if v != "" {
+		appVersion = v
+	}
+}
 
 var LoadingPhrases = []string{
 	"Brewing coffee...",
@@ -89,6 +100,10 @@ const (
 
 type APIKeyStatusMsg struct {
 	Found bool
+}
+
+type UpdateAvailableMsg struct {
+	Info *updater.UpdateInfo
 }
 
 type SystemHealthMsg struct {
@@ -185,6 +200,7 @@ type Model struct {
 	activeWCell      int
 	loadingPhrase    string
 
+	updateInfo      *updater.UpdateInfo
 	health          sysutil.SystemHealth
 	installProgress string
 	installErr      error
@@ -206,7 +222,19 @@ func (m *Model) refreshCachedState() {
 }
 
 func (m Model) Init() tea.Cmd {
-	return tea.Batch(textinput.Blink, m.loadingSpinner.Tick, checkSystemHealthCmd(), tickLoadingText())
+	return tea.Batch(textinput.Blink, m.loadingSpinner.Tick, checkSystemHealthCmd(), checkUpdateCmd(), tickLoadingText())
+}
+
+func checkUpdateCmd() tea.Cmd {
+	return func() tea.Msg {
+		ctx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
+		defer cancel()
+		info, err := updater.CheckForUpdate(ctx, appVersion)
+		if err != nil || info == nil || !info.Available {
+			return nil
+		}
+		return UpdateAvailableMsg{Info: info}
+	}
 }
 
 func checkSystemHealthCmd() tea.Cmd {

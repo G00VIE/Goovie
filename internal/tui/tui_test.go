@@ -10,6 +10,7 @@ import (
 	"bubble-stream/internal/player"
 	"bubble-stream/internal/prowlarr"
 	"bubble-stream/internal/sysutil"
+	"bubble-stream/internal/updater"
 	tea "github.com/charmbracelet/bubbletea"
 )
 
@@ -1069,5 +1070,37 @@ func TestStateList_SortModes(t *testing.T) {
 	g3, _ := filteredGroups(mod)
 	if g3[0].Results[0].Title != "Movie.1080p.x265-PSA" {
 		t.Errorf("HEVC sort expected x265-PSA first, got %s", g3[0].Results[0].Title)
+	}
+}
+
+func TestUpdateAvailableMsg_SubtleFrontPageNoticeAndToggle(t *testing.T) {
+	home := t.TempDir()
+	t.Setenv("HOME", home)
+	t.Setenv("USERPROFILE", home)
+	config.CheckUpdates = true
+
+	m := Model{
+		state:          StateFrontPage,
+		terminalWidth:  100,
+		terminalHeight: 30,
+	}
+	m1, _ := m.Update(UpdateAvailableMsg{
+		Info: &updater.UpdateInfo{
+			CurrentVersion: "1.1.0",
+			LatestVersion:  "v1.2.0",
+			Available:      true,
+		},
+	})
+	mod := m1.(Model)
+	out := mod.View()
+	if !strings.Contains(out, "Update available: v1.2.0") || !strings.Contains(out, "goovie --update") {
+		t.Errorf("expected subtle update notice on front page, got:\n%s", out)
+	}
+
+	mod.state = StateSystemHealthCheck
+	m2, _ := mod.Update(tea.KeyMsg{Type: tea.KeyRunes, Runes: []rune{'v'}})
+	_ = m2
+	if config.IsUpdateCheckEnabled() {
+		t.Error("expected [v] to toggle update notifications off")
 	}
 }

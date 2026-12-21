@@ -40,6 +40,7 @@ var (
 	SkipIntroMode          = "prompt"
 	AutoResume             = true
 	WaylandCompat          = true
+	CheckUpdates           = true
 	CacheLimitGB           = DefaultCacheLimitGB
 	WatchedEpisodes        = make(map[string]bool)
 
@@ -56,6 +57,7 @@ type AppConfig struct {
 	SkipIntroMode   string `json:"skipIntroMode,omitempty"`
 	AutoResume      *bool  `json:"autoResume,omitempty"`
 	WaylandCompat   *bool  `json:"waylandCompat,omitempty"`
+	CheckUpdates    *bool  `json:"checkUpdates,omitempty"`
 	CacheLimitGB    *int   `json:"cacheLimitGB,omitempty"`
 }
 
@@ -198,6 +200,10 @@ func buildMergedConfigUnlocked() AppConfig {
 		v := WaylandCompat
 		cfg.WaylandCompat = &v
 	}
+	if cfg.CheckUpdates == nil {
+		v := CheckUpdates
+		cfg.CheckUpdates = &v
+	}
 	if cfg.CacheLimitGB == nil {
 		v := CacheLimitGB
 		cfg.CacheLimitGB = &v
@@ -230,6 +236,11 @@ func applyConfigToGlobals(cfg AppConfig) {
 		WaylandCompat = *cfg.WaylandCompat
 	} else {
 		WaylandCompat = true
+	}
+	if cfg.CheckUpdates != nil {
+		CheckUpdates = *cfg.CheckUpdates
+	} else {
+		CheckUpdates = true
 	}
 	if cfg.CacheLimitGB != nil && *cfg.CacheLimitGB >= 0 {
 		CacheLimitGB = *cfg.CacheLimitGB
@@ -324,6 +335,21 @@ func SaveWaylandCompat(enable bool) error {
 	cfg := buildMergedConfigUnlocked()
 	cfg.WaylandCompat = &enable
 	WaylandCompat = enable
+	return writeConfigUnlocked(cfg)
+}
+
+// IsUpdateCheckEnabled reports whether gentle 24h background update notifications are enabled.
+func IsUpdateCheckEnabled() bool {
+	return CheckUpdates
+}
+
+// SaveUpdateCheck persists the background update notification toggle.
+func SaveUpdateCheck(enable bool) error {
+	configMu.Lock()
+	defer configMu.Unlock()
+	cfg := buildMergedConfigUnlocked()
+	cfg.CheckUpdates = &enable
+	CheckUpdates = enable
 	return writeConfigUnlocked(cfg)
 }
 

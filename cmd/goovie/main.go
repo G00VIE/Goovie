@@ -15,6 +15,7 @@ import (
 	"bubble-stream/internal/player"
 	"bubble-stream/internal/sysutil"
 	"bubble-stream/internal/tui"
+	"bubble-stream/internal/updater"
 
 	"github.com/charmbracelet/bubbles/spinner"
 	"github.com/charmbracelet/bubbles/textinput"
@@ -43,6 +44,7 @@ Usage:
 
 Flags:
   -v, --version    Print version information and exit
+  --update         Check for a newer release and guide/install update
   -h, --help       Show this help message and exit
 
 Config & Cache:
@@ -57,6 +59,12 @@ func handleCLIArgs(args []string) (output string, exitCode int, handled bool) {
 		switch arg {
 		case "-v", "--version", "version":
 			return formatVersion() + "\n", 0, true
+		case "--update", "update":
+			config.InitConfig()
+			if err := updater.RunInteractiveUpdate(version, os.Stdin, os.Stdout); err != nil {
+				return fmt.Sprintf("Update failed: %v\n", err), 1, true
+			}
+			return "", 0, true
 		case "-h", "--help", "help":
 			return formatHelp(), 0, true
 		default:
@@ -78,6 +86,7 @@ func main() {
 		os.Exit(code)
 	}
 
+	tui.SetAppVersion(version)
 	sysutil.PurgeAllTempData()
 
 	var cleanupOnce sync.Once
