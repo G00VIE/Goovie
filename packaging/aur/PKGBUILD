@@ -1,0 +1,32 @@
+# Maintainer: talnz007 <Talhaniazai007@gmail.com>
+pkgname=goovie-bin
+pkgver=1.1.0
+pkgrel=1
+pkgdesc="Pure Go terminal streaming suite for Movies, TV Shows, Anime, and K-Drama"
+arch=('x86_64' 'aarch64')
+url="https://github.com/G00VIE/Goovie"
+license=('MIT')
+depends=('mpv')
+optdepends=(
+  'prowlarr: Western Movies and TV torrent indexing'
+  'chromium: Headless browser support for K-Drama streaming'
+)
+provides=('goovie')
+conflicts=('goovie')
+source_x86_64=("${url}/releases/download/v${pkgver}/goovie_${pkgver}_linux_amd64.tar.gz")
+source_aarch64=("${url}/releases/download/v${pkgver}/goovie_${pkgver}_linux_arm64.tar.gz")
+sha256sums_x86_64=('SKIP')
+sha256sums_aarch64=('SKIP')
+
+check() {
+  "${srcdir}/goovie" --version
+}
+
+package() {
+  install -Dm755 "${srcdir}/goovie" "${pkgdir}/usr/bin/goovie"
+  install -Dm644 "${srcdir}/LICENSE" "${pkgdir}/usr/share/licenses/${pkgname}/LICENSE"
+  install -Dm644 "${srcdir}/README.md" "${pkgdir}/usr/share/doc/${pkgname}/README.md"
+  if [ -f "${srcdir}/man/goovie.1" ]; then
+    install -Dm644 "${srcdir}/man/goovie.1" "${pkgdir}/usr/share/man/man1/goovie.1"
+  fi
+}

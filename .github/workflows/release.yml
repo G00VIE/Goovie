@@ -4,61 +4,207 @@ on:
   push:
     tags:
       - 'v*'
-  workflow_dispatch: # 👈 ADD THIS EXACT LINE
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: 'Existing git tag to release (leave blank for current ref)'
+        required: false
+        type: string
+  workflow_call:
 
 permissions:
   contents: write
 
 jobs:
-  build-and-release:
-    name: Build and Release
+  verify:
+    name: Verify Tests & Vet
     runs-on: ubuntu-latest
-    strategy:
-      matrix:
-        include:
-          - os: linux
-            arch: amd64
-            suffix: ''
-          - os: windows
-            arch: amd64
-            suffix: '.exe'
-          - os: darwin
-            arch: amd64
-            suffix: ''
-          - os: darwin
-            arch: arm64
-            suffix: ''
-    
     steps:
-      - name: Checkout Code
+      - name: Checkout
         uses: actions/checkout@v4
 
       - name: Set up Go
         uses: actions/setup-go@v5
         with:
-          go-version: 'stable'
+          go-version-file: go.mod
           cache: true
 
-      - name: Pre-download Dependencies
+      - name: Download modules
         run: |
           for i in 1 2 3 4 5; do
             go mod download && break || (echo "Retrying download ($i)..." && sleep 3)
           done
 
-      - name: Build Binary
-        env:
-          GOOS: ${{ matrix.os }}
-          GOARCH: ${{ matrix.arch }}
-          CGO_ENABLED: 0
-          GODEBUG: http2client=0
+      - name: Run unit tests & vet
         run: |
-          # Build with ldflags to strip debug info and reduce binary size
-          go build -ldflags="-s -w" -o build/goovie-${{ matrix.os }}-${{ matrix.arch }}${{ matrix.suffix }} ./cmd/goovie/
+          go test -race -count=1 -timeout 60s ./cmd/... ./internal/...
+          go vet ./...
 
-      - name: Create Release and Upload Asset
-        uses: softprops/action-gh-release@v2
+  goreleaser:
+    name: GoReleaser (Binaries, .deb, .rpm, .apk, Checksums)
+    needs: verify
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
         with:
-          files: build/goovie-${{ matrix.os }}-${{ matrix.arch }}${{ matrix.suffix }}
-          generate_release_notes: true
+          ref: ${{ inputs.tag || github.ref }}
+          fetch-depth: 0
+
+      - name: Set up Go
+        uses: actions/setup-go@v5
+        with:
+          go-version-file: go.mod
+          cache: true
+
+      - name: Download modules
+        run: |
+          for i in 1 2 3 4 5; do
+            go mod download && break || (echo "Retrying download ($i)..." && sleep 3)
+          done
+
+      - name: Run GoReleaser v2
+        uses: goreleaser/goreleaser-action@v6
+        with:
+          distribution: goreleaser
+          version: '~> v2'
+          args: release --clean
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+
+      - name: Collect raw binaries for PyPI & Flatpak jobs
+        run: |
+          mkdir -p raw-binaries
+          copy_bin() {
+            local flat="dist/$1"
+            local pattern="$2"
+            if [ -f "$flat" ]; then
+              cp "$flat" "raw-binaries/$1"
+            else
+              local found
+              found="$(find dist -maxdepth 3 -type f -path "$pattern" | head -n 1)"
+              if [ -z "$found" ]; then
+                echo "ERROR: could not find binary for $1" >&2
+                find dist -maxdepth 3 -ls
+                exit 1
+              fi
+              cp "$found" "raw-binaries/$1"
+            fi
+          }
+          copy_bin "goovie-linux-amd64"       "dist/goovie_linux_amd64*/goovie"
+          copy_bin "goovie-linux-arm64"       "dist/goovie_linux_arm64*/goovie"
+          copy_bin "goovie-windows-amd64.exe" "dist/goovie_windows_amd64*/goovie.exe"
+          copy_bin "goovie-darwin-amd64"      "dist/goovie_darwin_amd64*/goovie"
+          copy_bin "goovie-darwin-arm64"      "dist/goovie_darwin_arm64*/goovie"
+          ls -lh raw-binaries/
+
+      - name: Upload binaries artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: goovie-binaries
+          path: raw-binaries/
+          retention-days: 1
+
+  pypi-wheels:
+    name: Build PyPI Binary Wheels
+    needs: goreleaser
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+
+      - name: Download compiled binaries
+        uses: actions/download-artifact@v4
+        with:
+          name: goovie-binaries
+          path: raw-binaries/
+
+      - name: Build & smoke-test wheels
+        env:
+          RELEASE_TAG: ${{ inputs.tag || github.ref_name }}
+        run: |
+          chmod +x raw-binaries/goovie-linux-amd64 raw-binaries/goovie-linux-arm64 raw-binaries/goovie-darwin-amd64 raw-binaries/goovie-darwin-arm64
+          VER="${RELEASE_TAG#v}"
+          python3 packaging/pypi/build_wheels.py --test --binary raw-binaries/goovie-linux-amd64
+          python3 packaging/pypi/build_wheels.py --version "$VER" --input-dir raw-binaries --output-dir wheelhouse
+          ls -lh wheelhouse/
+
+      - name: Attach wheels to GitHub Release
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          RELEASE_TAG: ${{ inputs.tag || github.ref_name }}
+        run: |
+          gh release upload "${RELEASE_TAG}" wheelhouse/*.whl --clobber
+
+      - name: Upload wheelhouse artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: goovie-wheels
+          path: wheelhouse/*.whl
+          retention-days: 1
+
+  pypi-publish:
+    name: Publish Wheels to PyPI (OIDC Trusted Publishing)
+    needs: pypi-wheels
+    if: ${{ vars.ENABLE_PYPI_PUBLISH == 'true' && startsWith(github.ref, 'refs/tags/v') }}
+    runs-on: ubuntu-latest
+    environment:
+      name: pypi
+      url: https://pypi.org/p/goovie
+    permissions:
+      id-token: write
+    steps:
+      - name: Download wheelhouse
+        uses: actions/download-artifact@v4
+        with:
+          name: goovie-wheels
+          path: wheelhouse/
+
+      - name: Publish to PyPI
+        uses: pypa/gh-action-pypi-publish@release/v1
+        with:
+          packages-dir: wheelhouse/
+
+  flatpak-bundle:
+    name: Build Flatpak Bundle (x86_64)
+    needs: goreleaser
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Download compiled binaries
+        uses: actions/download-artifact@v4
+        with:
+          name: goovie-binaries
+          path: raw-binaries/
+
+      - name: Install flatpak-builder
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y flatpak flatpak-builder
+          flatpak remote-add --user --if-not-exists flathub https://flathub.org/repo/flathub.flatpakrepo
+
+      - name: Build goovie-x86_64.flatpak
+        run: |
+          chmod +x raw-binaries/goovie-linux-amd64 packaging/flatpak/build-flatpak.sh packaging/flatpak/mpv-host-shim.sh
+          ./packaging/flatpak/build-flatpak.sh raw-binaries/goovie-linux-amd64 build/goovie-x86_64.flatpak
+          ls -lh build/goovie-x86_64.flatpak
+
+      - name: Attach Flatpak bundle to GitHub Release
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          RELEASE_TAG: ${{ inputs.tag || github.ref_name }}
+        run: |
+          gh release upload "${RELEASE_TAG}" build/goovie-x86_64.flatpak --clobber

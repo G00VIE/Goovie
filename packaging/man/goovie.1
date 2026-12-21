@@ -1,0 +1,59 @@
+.TH GOOVIE 1 "December 2026" "Goovie" "User Commands"
+.SH NAME
+goovie \- Pure Go terminal streaming suite for Movies, TV Shows, Anime, and K-Drama
+.SH SYNOPSIS
+.B goovie
+[\fIOPTIONS\fR]
+.SH DESCRIPTION
+.B goovie
+is a fast, pure-Go terminal user interface (TUI) media streaming suite that searches
+and streams Movies, TV Shows, Anime, and K-Drama directly into
+.BR mpv (1)
+using an embedded sequential BitTorrent engine, local HLS proxy, Stremio-compatible
+addons, and optional Debrid / cloud sync integrations.
+.SH OPTIONS
+.TP
+.BR \-v ", " \-\-version
+Print version, commit hash, and build timestamp, then exit.
+.TP
+.BR \-h ", " \-\-help
+Display usage information and exit.
+.SH KEYBINDINGS
+.TP
+.B Arrows / h j k l
+Navigate menus and lists.
+.TP
+.B /
+Live filter movies, shows, episodes, and torrent results.
+.TP
+.B t
+Cycle torrent sort order (Seeders, Size Asc, Size Desc, HEVC First).
+.TP
+.B c / h
+Resume Continue Watching or open Watch History shelf.
+.TP
+.B Tab
+Browse Trending Movies, TV Shows, or Anime from Search.
+.TP
+.B s
+Open System Setup & Health dashboard (cache, skip intro, subtitles, addons, Debrid, cloud sync).
+.TP
+.B Esc / Backspace
+Clear filter, cancel loading, or go back one screen.
+.TP
+.B q / Ctrl+C
+Quit cleanly and purge temporary scratch data.
+.SH FILES
+.TP
+.I ~/.goovie/config.json
+Persistent user settings and optional API keys.
+.TP
+.I ~/.goovie/history.json
+Multi-show watch history shelf.
+.TP
+.I ~/.goovie/torrent_cache/
+Persistent BitTorrent chunk cache (LRU-pruned according to configured limit).
+.SH SEE ALSO
+.BR mpv (1)
+.SH AUTHOR
+G00VIE (https://github.com/G00VIE/Goovie)

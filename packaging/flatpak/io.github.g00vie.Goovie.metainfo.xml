@@ -1,0 +1,26 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<component type="console-application">
+  <id>io.github.g00vie.Goovie</id>
+  <name>Goovie</name>
+  <summary>Pure Go terminal streaming suite for Movies, TV Shows, Anime, and K-Drama</summary>
+  <metadata_license>CC0-1.0</metadata_license>
+  <project_license>MIT</project_license>
+  <description>
+    <p>
+      Goovie is a fast, pure Go terminal user interface (TUI) media streaming suite that
+      searches and streams Movies, TV Shows, Anime, and K-Drama directly into mpv with
+      an embedded sequential BitTorrent engine, live swarm HUD, auto-subtitles, Stremio
+      addons, Debrid support, and AniList/Trakt cloud sync.
+    </p>
+  </description>
+  <url type="homepage">https://github.com/G00VIE/Goovie</url>
+  <url type="bugtracker">https://github.com/G00VIE/Goovie/issues</url>
+  <provides>
+    <binary>goovie</binary>
+  </provides>
+  <categories>
+    <category>AudioVideo</category>
+    <category>Video</category>
+    <category>Player</category>
+  </categories>
+</component>

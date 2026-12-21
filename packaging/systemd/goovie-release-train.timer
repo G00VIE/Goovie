@@ -1,0 +1,11 @@
+[Unit]
+Description=Run Goovie Weekly Release Train every Monday at 18:00 local time
+
+[Timer]
+OnCalendar=Mon *-*-* 18:00:00
+Persistent=true
+RandomizedDelaySec=10m
+Unit=goovie-release-train.service
+
+[Install]
+WantedBy=timers.target

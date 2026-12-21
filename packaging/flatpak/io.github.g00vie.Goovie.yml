@@ -1,0 +1,34 @@
+app-id: io.github.g00vie.Goovie
+runtime: org.freedesktop.Platform
+runtime-version: '24.08'
+sdk: org.freedesktop.Sdk
+command: goovie
+finish-args:
+  - --share=network
+  - --share=ipc
+  - --socket=wayland
+  - --socket=fallback-x11
+  - --socket=pulseaudio
+  - --device=dri
+  - --filesystem=~/.goovie:create
+  - --talk-name=org.freedesktop.Flatpak
+modules:
+  - name: goovie
+    buildsystem: simple
+    build-commands:
+      - install -Dm755 goovie /app/bin/goovie
+      - install -Dm755 mpv-host-shim.sh /app/bin/mpv
+      - install -Dm644 io.github.g00vie.Goovie.desktop /app/share/applications/io.github.g00vie.Goovie.desktop
+      - install -Dm644 io.github.g00vie.Goovie.metainfo.xml /app/share/metainfo/io.github.g00vie.Goovie.metainfo.xml
+      - install -Dm644 goovie_logo.png /app/share/icons/hicolor/256x256/apps/io.github.g00vie.Goovie.png
+    sources:
+      - type: file
+        path: goovie
+      - type: file
+        path: mpv-host-shim.sh
+      - type: file
+        path: ../linux/io.github.g00vie.Goovie.desktop
+      - type: file
+        path: io.github.g00vie.Goovie.metainfo.xml
+      - type: file
+        path: ../../internal/assets/logos/goovie_logo.png

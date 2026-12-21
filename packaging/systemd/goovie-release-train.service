@@ -1,0 +1,10 @@
+[Unit]
+Description=Goovie Weekly Automated Release Train
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=oneshot
+WorkingDirectory=/home/talnz/bubble-stream
+Environment=PATH=/usr/local/bin:/usr/bin:/bin:/home/talnz/.local/bin:/usr/local/go/bin
+ExecStart=/home/talnz/bubble-stream/scripts/release-next.sh --execute

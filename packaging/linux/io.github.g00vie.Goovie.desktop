@@ -1,0 +1,11 @@
+[Desktop Entry]
+Type=Application
+Name=Goovie
+GenericName=Terminal Media Streamer
+Comment=Pure Go terminal streaming suite for Movies, TV Shows, Anime, and K-Drama
+Exec=goovie
+Icon=io.github.g00vie.Goovie
+Terminal=true
+Categories=AudioVideo;Video;Player;
+Keywords=mpv;streaming;torrent;anime;movies;tv;tui;
+StartupNotify=false
