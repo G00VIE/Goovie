@@ -1,0 +1,75 @@
+name: CI
+
+on:
+  push:
+    branches:
+      - main
+  pull_request:
+    branches:
+      - main
+
+permissions:
+  contents: read
+
+jobs:
+  test:
+    name: Test & Vet
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Set up Go
+        uses: actions/setup-go@v5
+        with:
+          go-version-file: go.mod
+          cache: true
+
+      - name: Download modules
+        run: |
+          for i in 1 2 3 4 5; do
+            go mod download && break || (echo "Retrying download ($i)..." && sleep 3)
+          done
+
+      - name: Run unit tests with race detector
+        run: go test -race -count=1 -timeout 60s ./cmd/... ./internal/...
+
+      - name: Run go vet
+        run: go vet ./...
+
+  cross-compile:
+    name: Cross-Compile & Packaging Smoke Test
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Set up Go
+        uses: actions/setup-go@v5
+        with:
+          go-version-file: go.mod
+          cache: true
+
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+
+      - name: Cross-compile all release targets
+        env:
+          CGO_ENABLED: 0
+          GODEBUG: http2client=0
+        run: |
+          mkdir -p dist-smoke
+          GOOS=linux   GOARCH=amd64 go build -ldflags="-s -w -X main.version=ci" -o dist-smoke/goovie-linux-amd64 ./cmd/goovie/
+          GOOS=linux   GOARCH=arm64 go build -ldflags="-s -w -X main.version=ci" -o dist-smoke/goovie-linux-arm64 ./cmd/goovie/
+          GOOS=windows GOARCH=amd64 go build -ldflags="-s -w -X main.version=ci" -o dist-smoke/goovie-windows-amd64.exe ./cmd/goovie/
+          GOOS=darwin  GOARCH=amd64 go build -ldflags="-s -w -X main.version=ci" -o dist-smoke/goovie-darwin-amd64 ./cmd/goovie/
+          GOOS=darwin  GOARCH=arm64 go build -ldflags="-s -w -X main.version=ci" -o dist-smoke/goovie-darwin-arm64 ./cmd/goovie/
+          ./dist-smoke/goovie-linux-amd64 --version
+          ./dist-smoke/goovie-linux-amd64 --help >/dev/null
+
+      - name: Smoke test PyPI wheel builder & scripts
+        run: |
+          python3 packaging/pypi/build_wheels.py --test --binary dist-smoke/goovie-linux-amd64
+          bash -n packaging/install.sh packaging/flatpak/build-flatpak.sh packaging/flatpak/mpv-host-shim.sh scripts/release-next.sh

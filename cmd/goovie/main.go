@@ -23,7 +23,61 @@ import (
 	"github.com/common-nighthawk/go-figure"
 )
 
+var (
+	version = "dev"
+	commit  = "none"
+	date    = "unknown"
+)
+
+func formatVersion() string {
+	return fmt.Sprintf("goovie %s (commit %s, built %s)", version, commit, date)
+}
+
+func formatHelp() string {
+	return fmt.Sprintf(`%s
+
+Pure Go terminal streaming suite for Movies, TV Shows, Anime, and K-Drama.
+
+Usage:
+  goovie [flags]
+
+Flags:
+  -v, --version    Print version information and exit
+  -h, --help       Show this help message and exit
+
+Config & Cache:
+  ~/.goovie/config.json        Persistent settings
+  ~/.goovie/torrent_cache/     Persistent BitTorrent chunk cache
+`, formatVersion())
+}
+
+// handleCLIArgs handles non-interactive CLI flags and reports whether main should exit immediately.
+func handleCLIArgs(args []string) (output string, exitCode int, handled bool) {
+	for _, arg := range args {
+		switch arg {
+		case "-v", "--version", "version":
+			return formatVersion() + "\n", 0, true
+		case "-h", "--help", "help":
+			return formatHelp(), 0, true
+		default:
+			if strings.HasPrefix(arg, "-") {
+				return fmt.Sprintf("unknown flag: %s\n\n%s", arg, formatHelp()), 2, true
+			}
+		}
+	}
+	return "", 0, false
+}
+
 func main() {
+	if out, code, handled := handleCLIArgs(os.Args[1:]); handled {
+		if code != 0 {
+			fmt.Fprint(os.Stderr, out)
+		} else {
+			fmt.Fprint(os.Stdout, out)
+		}
+		os.Exit(code)
+	}
+
 	sysutil.PurgeAllTempData()
 
 	var cleanupOnce sync.Once

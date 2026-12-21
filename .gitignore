@@ -1,7 +1,13 @@
 # Binaries and executables
 /goovie
 /build/
+/dist/
+/dist-smoke/
+/wheelhouse/
+/raw-binaries/
 *.exe
+*.flatpak
+*.whl
 
 # Go monolith backup
 goovie.go
