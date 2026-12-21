@@ -102,10 +102,9 @@ uvx goovie
 
 # Standard pip install
 pip install goovie
-
-# Go toolchain (builds from source)
-go install github.com/G00VIE/Goovie/cmd/goovie@latest
 ```
+
+*(Want to build with Go? See [Building from Source](#building-from-source) below.)*
 
 ### Updating Goovie
 
