@@ -1,6 +1,6 @@
 app-id: io.github.g00vie.Goovie
 runtime: org.freedesktop.Platform
-runtime-version: '24.08'
+runtime-version: '25.08'
 sdk: org.freedesktop.Sdk
 command: goovie
 finish-args:
@@ -20,7 +20,7 @@ modules:
       - install -Dm755 mpv-host-shim.sh /app/bin/mpv
       - install -Dm644 io.github.g00vie.Goovie.desktop /app/share/applications/io.github.g00vie.Goovie.desktop
       - install -Dm644 io.github.g00vie.Goovie.metainfo.xml /app/share/metainfo/io.github.g00vie.Goovie.metainfo.xml
-      - install -Dm644 goovie_logo.png /app/share/icons/hicolor/256x256/apps/io.github.g00vie.Goovie.png
+      - install -Dm644 io.github.g00vie.Goovie.png /app/share/icons/hicolor/256x256/apps/io.github.g00vie.Goovie.png
     sources:
       - type: file
         path: goovie
@@ -31,4 +31,4 @@ modules:
       - type: file
         path: io.github.g00vie.Goovie.metainfo.xml
       - type: file
-        path: ../../internal/assets/logos/goovie_logo.png
+        path: ../linux/io.github.g00vie.Goovie.png

@@ -32,11 +32,18 @@ Every `v*` git tag pushed to `G00VIE/Goovie` automatically triggers `.github/wor
 
 ---
 
-## Optional: Homebrew Tap & Scoop Bucket
+## Zero-Account Native Package Managers (`brew`, `scoop`, `sudo apt`, `sudo dnf`)
 
-1. Create public repositories `G00VIE/homebrew-tap` (for `brew install G00VIE/tap/goovie`) and `G00VIE/scoop-bucket` (for `scoop bucket add goovie https://github.com/G00VIE/scoop-bucket && scoop install goovie`).
-2. Add a fine-grained PAT with write access to those repos as GitHub secret `TAP_GITHUB_TOKEN`.
-3. Add `homebrew_casks:` and `scoops:` blocks to `.goreleaser.yaml` referencing `G00VIE/homebrew-tap` and `G00VIE/scoop-bucket`.
+You do **not** need any external Debian, Fedora, macOS, or Windows accounts — everything runs inside your `G00VIE` GitHub organization:
+
+1. Create any (or all) of these empty public repos inside `G00VIE` (initialized with a `README` so `main` exists):
+   - **`G00VIE/homebrew-tap`** → enables `brew install G00VIE/tap/goovie` (macOS & Linux)
+   - **`G00VIE/scoop-bucket`** → enables `scoop bucket add goovie https://github.com/G00VIE/scoop-bucket && scoop install goovie` (Windows)
+   - **`G00VIE/packages`** (turn on **Settings → Pages → Deploy from branch `main` / `(root)`**) → enables:
+     - **Fedora/RHEL:** `sudo curl -fsSL https://g00vie.github.io/packages/rpm/goovie.repo -o /etc/yum.repos.d/goovie.repo && sudo dnf install goovie`
+     - **Debian/Ubuntu:** `sudo curl -fsSL https://g00vie.github.io/packages/apt/goovie.list -o /etc/apt/sources.list.d/goovie.list && sudo apt update && sudo apt install goovie`
+2. Create one GitHub **Fine-Grained Personal Access Token** scoped to `G00VIE` (`Contents: Read and write` on those repos) and save it in `G00VIE/Goovie` → **Settings → Secrets and variables → Actions → Secrets** as **`TAP_GITHUB_TOKEN`**.
+3. On every release tag, `.github/workflows/release.yml` automatically updates every repo that exists (and skips any you haven't created yet).
 
 ---
 

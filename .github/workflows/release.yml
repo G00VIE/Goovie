@@ -100,11 +100,15 @@ jobs:
           copy_bin "goovie-darwin-arm64"      "dist/goovie_darwin_arm64*/goovie"
           ls -lh raw-binaries/
 
-      - name: Upload binaries artifact
+      - name: Upload binaries & packages artifact
         uses: actions/upload-artifact@v4
         with:
           name: goovie-binaries
-          path: raw-binaries/
+          path: |
+            raw-binaries/
+            dist/checksums.txt
+            dist/*.deb
+            dist/*.rpm
           retention-days: 1
 
   pypi-wheels:
@@ -126,16 +130,17 @@ jobs:
         uses: actions/download-artifact@v4
         with:
           name: goovie-binaries
-          path: raw-binaries/
+          path: dl-assets/
 
       - name: Build & smoke-test wheels
         env:
           RELEASE_TAG: ${{ inputs.tag || github.ref_name }}
         run: |
-          chmod +x raw-binaries/goovie-linux-amd64 raw-binaries/goovie-linux-arm64 raw-binaries/goovie-darwin-amd64 raw-binaries/goovie-darwin-arm64
+          BIN_DIR="dl-assets/raw-binaries"
+          chmod +x "$BIN_DIR/goovie-linux-amd64" "$BIN_DIR/goovie-linux-arm64" "$BIN_DIR/goovie-darwin-amd64" "$BIN_DIR/goovie-darwin-arm64"
           VER="${RELEASE_TAG#v}"
-          python3 packaging/pypi/build_wheels.py --test --binary raw-binaries/goovie-linux-amd64
-          python3 packaging/pypi/build_wheels.py --version "$VER" --input-dir raw-binaries --output-dir wheelhouse
+          python3 packaging/pypi/build_wheels.py --test --binary "$BIN_DIR/goovie-linux-amd64"
+          python3 packaging/pypi/build_wheels.py --version "$VER" --input-dir "$BIN_DIR" --output-dir wheelhouse
           ls -lh wheelhouse/
 
       - name: Attach wheels to GitHub Release
@@ -155,7 +160,7 @@ jobs:
   pypi-publish:
     name: Publish Wheels to PyPI (OIDC Trusted Publishing)
     needs: pypi-wheels
-    if: ${{ vars.ENABLE_PYPI_PUBLISH == 'true' && startsWith(github.ref, 'refs/tags/v') }}
+    if: ${{ vars.ENABLE_PYPI_PUBLISH == 'true' && (startsWith(github.ref, 'refs/tags/v') || inputs.tag != '') }}
     runs-on: ubuntu-latest
     environment:
       name: pypi
@@ -188,7 +193,7 @@ jobs:
         uses: actions/download-artifact@v4
         with:
           name: goovie-binaries
-          path: raw-binaries/
+          path: dl-assets/
 
       - name: Install flatpak-builder
         run: |
@@ -198,8 +203,9 @@ jobs:
 
       - name: Build goovie-x86_64.flatpak
         run: |
-          chmod +x raw-binaries/goovie-linux-amd64 packaging/flatpak/build-flatpak.sh packaging/flatpak/mpv-host-shim.sh
-          ./packaging/flatpak/build-flatpak.sh raw-binaries/goovie-linux-amd64 build/goovie-x86_64.flatpak
+          BIN="dl-assets/raw-binaries/goovie-linux-amd64"
+          chmod +x "$BIN" packaging/flatpak/build-flatpak.sh packaging/flatpak/mpv-host-shim.sh
+          ./packaging/flatpak/build-flatpak.sh "$BIN" build/goovie-x86_64.flatpak
           ls -lh build/goovie-x86_64.flatpak
 
       - name: Attach Flatpak bundle to GitHub Release
@@ -208,3 +214,83 @@ jobs:
           RELEASE_TAG: ${{ inputs.tag || github.ref_name }}
         run: |
           gh release upload "${RELEASE_TAG}" build/goovie-x86_64.flatpak --clobber
+
+  publish-taps:
+    name: Publish Homebrew Tap, Scoop Bucket & APT/RPM Repo
+    needs: goreleaser
+    if: ${{ startsWith(github.ref, 'refs/tags/v') || inputs.tag != '' }}
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Check TAP_GITHUB_TOKEN
+        id: check
+        env:
+          TAP_TOKEN: ${{ secrets.TAP_GITHUB_TOKEN }}
+        run: |
+          if [ -n "$TAP_TOKEN" ]; then
+            echo "enabled=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "enabled=false" >> "$GITHUB_OUTPUT"
+            echo "TAP_GITHUB_TOKEN not set; skipping external tap & APT/RPM repo sync."
+          fi
+
+      - name: Download release assets
+        if: steps.check.outputs.enabled == 'true'
+        uses: actions/download-artifact@v4
+        with:
+          name: goovie-binaries
+          path: dl-assets/
+
+      - name: Update Homebrew Tap (G00VIE/homebrew-tap) & Scoop Bucket (G00VIE/scoop-bucket)
+        if: steps.check.outputs.enabled == 'true'
+        env:
+          TAP_TOKEN: ${{ secrets.TAP_GITHUB_TOKEN }}
+          RELEASE_TAG: ${{ inputs.tag || github.ref_name }}
+        run: |
+          VER="${RELEASE_TAG#v}"
+          SUMS="dl-assets/dist/checksums.txt"
+          git config --global user.name "talnz007"
+          git config --global user.email "Talhaniazai007@gmail.com"
+
+          if git ls-remote "https://x-access-token:${TAP_TOKEN}@github.com/G00VIE/homebrew-tap.git" >/dev/null 2>&1; then
+            git clone "https://x-access-token:${TAP_TOKEN}@github.com/G00VIE/homebrew-tap.git" /tmp/homebrew-tap
+            python3 packaging/repos/update_taps.py --version "$VER" --checksums "$SUMS" --homebrew-out /tmp/homebrew-tap/Formula/goovie.rb
+            cd /tmp/homebrew-tap
+            git add Formula/goovie.rb
+            git diff --cached --quiet || (git commit -m "chore: update goovie to ${RELEASE_TAG}" && git push)
+            cd -
+          else
+            echo "G00VIE/homebrew-tap not found; skipping."
+          fi
+
+          if git ls-remote "https://x-access-token:${TAP_TOKEN}@github.com/G00VIE/scoop-bucket.git" >/dev/null 2>&1; then
+            git clone "https://x-access-token:${TAP_TOKEN}@github.com/G00VIE/scoop-bucket.git" /tmp/scoop-bucket
+            python3 packaging/repos/update_taps.py --version "$VER" --checksums "$SUMS" --scoop-out /tmp/scoop-bucket/bucket/goovie.json
+            cd /tmp/scoop-bucket
+            git add bucket/goovie.json
+            git diff --cached --quiet || (git commit -m "chore: update goovie to ${RELEASE_TAG}" && git push)
+            cd -
+          else
+            echo "G00VIE/scoop-bucket not found; skipping."
+          fi
+
+      - name: Update APT & DNF/RPM Repo (G00VIE/packages)
+        if: steps.check.outputs.enabled == 'true'
+        env:
+          TAP_TOKEN: ${{ secrets.TAP_GITHUB_TOKEN }}
+          RELEASE_TAG: ${{ inputs.tag || github.ref_name }}
+        run: |
+          if git ls-remote "https://x-access-token:${TAP_TOKEN}@github.com/G00VIE/packages.git" >/dev/null 2>&1; then
+            sudo apt-get update && sudo apt-get install -y dpkg-dev createrepo-c
+            git clone "https://x-access-token:${TAP_TOKEN}@github.com/G00VIE/packages.git" /tmp/packages-repo
+            chmod +x packaging/repos/build_apt_rpm_repo.sh
+            ./packaging/repos/build_apt_rpm_repo.sh dl-assets/dist /tmp/packages-repo "${RELEASE_TAG}"
+            cd /tmp/packages-repo
+            git add -A
+            git diff --cached --quiet || (git commit -m "chore: publish Goovie ${RELEASE_TAG} APT & RPM packages" && git push)
+            cd -
+          else
+            echo "G00VIE/packages not found; skipping."
+          fi

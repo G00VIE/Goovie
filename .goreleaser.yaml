@@ -83,7 +83,7 @@ nfpms:
         dst: /usr/share/applications/io.github.g00vie.Goovie.desktop
         file_info:
           mode: 0644
-      - src: internal/assets/logos/goovie_logo.png
+      - src: packaging/linux/io.github.g00vie.Goovie.png
         dst: /usr/share/icons/hicolor/256x256/apps/io.github.g00vie.Goovie.png
         file_info:
           mode: 0644
