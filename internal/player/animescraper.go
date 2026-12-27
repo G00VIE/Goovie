@@ -9,6 +9,7 @@ import (
 	"encoding/base64"
 	"encoding/json"
 	"fmt"
+	"html"
 	"io"
 	"net/http"
 	"net/url"
@@ -183,10 +184,27 @@ type AnikotoStreamMsg struct {
 	SubtitleURL string
 }
 
-func fetchHTTP(client *http.Client, reqURL string, referer string, xRequestedWith bool) ([]byte, error) {
+var anikotoShowRE = regexp.MustCompile(`class="name d-title"\s+href="(?:https?://[^/"]+)?/watch/([^/"]+)(?:/ep-\d+)?"[^>]*>([^<]+)</a>`)
+
+func parseAnikotoShows(body string) []ShowResult {
+	matches := anikotoShowRE.FindAllStringSubmatch(body, -1)
+	seenSlugs := make(map[string]bool)
+	var shows []ShowResult
+	for _, m := range matches {
+		slug := m[1]
+		title := strings.TrimSpace(html.UnescapeString(m[2]))
+		if !seenSlugs[slug] {
+			seenSlugs[slug] = true
+			shows = append(shows, ShowResult{Slug: slug, Title: title})
+		}
+	}
+	return shows
+}
+
+func fetchHTTPWithFinalURL(client *http.Client, reqURL string, referer string, xRequestedWith bool) ([]byte, string, error) {
 	req, err := http.NewRequest("GET", reqURL, nil)
 	if err != nil {
-		return nil, err
+		return nil, "", err
 	}
 	req.Header.Set("User-Agent", config.UserAgent)
 	if referer != "" {
@@ -198,41 +216,50 @@ func fetchHTTP(client *http.Client, reqURL string, referer string, xRequestedWit
 
 	resp, err := client.Do(req)
 	if err != nil {
-		return nil, err
+		return nil, "", err
 	}
 	defer resp.Body.Close()
 
 	if resp.StatusCode != http.StatusOK {
-		return nil, fmt.Errorf("HTTP error: %d", resp.StatusCode)
+		return nil, "", fmt.Errorf("HTTP error: %d", resp.StatusCode)
 	}
-	return io.ReadAll(resp.Body)
+	body, err := io.ReadAll(resp.Body)
+	if err != nil {
+		return nil, "", err
+	}
+	finalURL := reqURL
+	if resp.Request != nil && resp.Request.URL != nil {
+		finalURL = resp.Request.URL.String()
+	}
+	return body, finalURL, nil
+}
+
+func fetchHTTP(client *http.Client, reqURL string, referer string, xRequestedWith bool) ([]byte, error) {
+	body, _, err := fetchHTTPWithFinalURL(client, reqURL, referer, xRequestedWith)
+	return body, err
+}
+
+func adoptAnikotoOrigin(finalURL string) {
+	parsed, err := url.Parse(finalURL)
+	if err != nil || parsed.Scheme == "" || parsed.Host == "" {
+		return
+	}
+	config.SetAnikotoBaseURL(parsed.Scheme + "://" + parsed.Host)
 }
 
 func FetchAnikotoShowsCmd(query string) tea.Cmd {
 	return func() tea.Msg {
 		client := &http.Client{Jar: GlobalJar, Timeout: 15 * time.Second}
-		searchURL := fmt.Sprintf("%s/filter?keyword=%s", config.AnikotoBaseURL, url.QueryEscape(query))
-		bodyBytes, err := fetchHTTP(client, searchURL, "", false)
+		searchURL := fmt.Sprintf("%s/filter?keyword=%s", config.GetAnikotoBaseURL(), url.QueryEscape(query))
+		bodyBytes, finalURL, err := fetchHTTPWithFinalURL(client, searchURL, "", false)
 		if err != nil {
 			return prowlarr.ErrMsg{Err: fmt.Errorf("Anikoto search failed: %v", err)}
 		}
+		adoptAnikotoOrigin(finalURL)
 
-		searchRE := regexp.MustCompile(`class="name d-title"\s+href="https://anikototv\.to/watch/([^/"]+)(?:/ep-\d+)?"[^>]*>([^<]+)</a>`)
-		matches := searchRE.FindAllStringSubmatch(string(bodyBytes), -1)
-
-		if len(matches) == 0 {
+		shows := parseAnikotoShows(string(bodyBytes))
+		if len(shows) == 0 {
 			return prowlarr.ErrMsg{Err: fmt.Errorf("no matching shows found on Anikoto for '%s'", query)}
-		}
-
-		seenSlugs := make(map[string]bool)
-		var shows []ShowResult
-		for _, m := range matches {
-			slug := m[1]
-			title := strings.TrimSpace(m[2])
-			if !seenSlugs[slug] {
-				seenSlugs[slug] = true
-				shows = append(shows, ShowResult{Slug: slug, Title: title})
-			}
 		}
 		return AnikotoShowsMsg(shows)
 	}
@@ -241,11 +268,13 @@ func FetchAnikotoShowsCmd(query string) tea.Cmd {
 func FetchAnikotoEpisodesCmd(slug string) tea.Cmd {
 	return func() tea.Msg {
 		client := &http.Client{Jar: GlobalJar, Timeout: 15 * time.Second}
-		watchPageURL := fmt.Sprintf("%s/watch/%s", config.AnikotoBaseURL, slug)
-		watchPageBytes, err := fetchHTTP(client, watchPageURL, "", false)
+		watchPageURL := fmt.Sprintf("%s/watch/%s", config.GetAnikotoBaseURL(), slug)
+		watchPageBytes, finalURL, err := fetchHTTPWithFinalURL(client, watchPageURL, "", false)
 		if err != nil {
 			return prowlarr.ErrMsg{Err: fmt.Errorf("failed to fetch Anikoto watch page")}
 		}
+		adoptAnikotoOrigin(finalURL)
+		watchPageURL = finalURL
 
 		idRE := regexp.MustCompile(`id="watch-main"[^>]*data-id="(\d+)"`)
 		idMatch := idRE.FindStringSubmatch(string(watchPageBytes))
@@ -254,7 +283,7 @@ func FetchAnikotoEpisodesCmd(slug string) tea.Cmd {
 		}
 		showID := idMatch[1]
 
-		episodeListURL := fmt.Sprintf("%s/ajax/episode/list/%s", config.AnikotoBaseURL, showID)
+		episodeListURL := fmt.Sprintf("%s/ajax/episode/list/%s", config.GetAnikotoBaseURL(), showID)
 		epListBytes, err := fetchHTTP(client, episodeListURL, watchPageURL, true)
 		if err != nil {
 			return prowlarr.ErrMsg{Err: fmt.Errorf("failed to fetch episode list")}
@@ -285,7 +314,7 @@ func FetchAnikotoEpisodesCmd(slug string) tea.Cmd {
 
 func resolveStream(linkID string, watchURL string, mode string) (AnikotoStreamMsg, error) {
 	client := &http.Client{Jar: GlobalJar, Timeout: 15 * time.Second}
-	getSourceURL := fmt.Sprintf("%s/ajax/server?get=%s", config.AnikotoBaseURL, url.QueryEscape(linkID))
+	getSourceURL := fmt.Sprintf("%s/ajax/server?get=%s", config.GetAnikotoBaseURL(), url.QueryEscape(linkID))
 	sourceBytes, err := fetchHTTP(client, getSourceURL, watchURL, true)
 	if err != nil {
 		return AnikotoStreamMsg{}, fmt.Errorf("failed to get stream embed JSON")
@@ -306,7 +335,7 @@ func resolveStream(linkID string, watchURL string, mode string) (AnikotoStreamMs
 	}
 	embedHost := parsedEmbedURL.Host
 
-	playerPageBytes, err := fetchHTTP(client, embedURL, config.AnikotoBaseURL+"/", false)
+	playerPageBytes, err := fetchHTTP(client, embedURL, config.GetAnikotoBaseURL()+"/", false)
 	if err != nil {
 		return AnikotoStreamMsg{}, fmt.Errorf("failed to fetch player webpage")
 	}
@@ -392,7 +421,7 @@ func resolveStream(linkID string, watchURL string, mode string) (AnikotoStreamMs
 func RaceAnikotoStreamsCmd(epToken string, mode string, watchURL string) tea.Cmd {
 	return func() tea.Msg {
 		client := &http.Client{Jar: GlobalJar, Timeout: 15 * time.Second}
-		serverListURL := fmt.Sprintf("%s/ajax/server/list?servers=%s", config.AnikotoBaseURL, url.QueryEscape(epToken))
+		serverListURL := fmt.Sprintf("%s/ajax/server/list?servers=%s", config.GetAnikotoBaseURL(), url.QueryEscape(epToken))
 		serverListBytes, err := fetchHTTP(client, serverListURL, watchURL, true)
 		if err != nil {
 			return prowlarr.ErrMsg{Err: fmt.Errorf("failed to fetch server list")}

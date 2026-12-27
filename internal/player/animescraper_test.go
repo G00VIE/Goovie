@@ -5,6 +5,8 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"testing"
+
+	"bubble-stream/internal/config"
 )
 
 // --- Anime scraper type JSON tests ---
@@ -175,6 +177,57 @@ func TestAttachCdnToken(t *testing.T) {
 	alreadySigned := attachCdnToken(signed)
 	if alreadySigned != signed {
 		t.Error("should not re-sign already signed URL")
+	}
+}
+
+func TestParseAnikotoShows_DomainAgnostic(t *testing.T) {
+	htmlBody := `
+		<a class="name d-title" href="https://anikototv.bz/watch/dragon-ball-z-3gzan/ep-1">Dragon Ball Z</a>
+		<a class="name d-title" href="https://anikototv.to/watch/dragon-ball-z-3gzan">Dragon Ball Z Duplicate</a>
+		<a class="name d-title" href="https://anikototv.sx/watch/one-piece-abc12">One Piece &amp; Friends</a>
+		<a class="name d-title" href="/watch/bleach-xyz99/ep-12">Bleach</a>
+	`
+	shows := parseAnikotoShows(htmlBody)
+	if len(shows) != 3 {
+		t.Fatalf("expected 3 unique shows, got %d: %+v", len(shows), shows)
+	}
+	if shows[0].Slug != "dragon-ball-z-3gzan" || shows[0].Title != "Dragon Ball Z" {
+		t.Errorf("unexpected first show: %+v", shows[0])
+	}
+	if shows[1].Slug != "one-piece-abc12" || shows[1].Title != "One Piece & Friends" {
+		t.Errorf("unexpected second show: %+v", shows[1])
+	}
+	if shows[2].Slug != "bleach-xyz99" || shows[2].Title != "Bleach" {
+		t.Errorf("unexpected third show: %+v", shows[2])
+	}
+}
+
+func TestFetchAnikotoShowsCmd_FollowsDomainRedirect(t *testing.T) {
+	orig := config.GetAnikotoBaseURL()
+	defer config.SetAnikotoBaseURL(orig)
+
+	newHost := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.WriteHeader(http.StatusOK)
+		_, _ = w.Write([]byte(`<a class="name d-title" href="https://anikototv.bz/watch/dragon-ball-z-3gzan">Dragon Ball Z</a>`))
+	}))
+	defer newHost.Close()
+
+	oldHost := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		http.Redirect(w, r, newHost.URL+r.URL.RequestURI(), http.StatusMovedPermanently)
+	}))
+	defer oldHost.Close()
+
+	config.SetAnikotoBaseURL(oldHost.URL)
+	msg := FetchAnikotoShowsCmd("Dragon Ball Z")()
+	shows, ok := msg.(AnikotoShowsMsg)
+	if !ok {
+		t.Fatalf("expected AnikotoShowsMsg, got %T: %+v", msg, msg)
+	}
+	if len(shows) != 1 || shows[0].Slug != "dragon-ball-z-3gzan" {
+		t.Fatalf("unexpected shows: %+v", shows)
+	}
+	if got := config.GetAnikotoBaseURL(); got != newHost.URL {
+		t.Errorf("expected AnikotoBaseURL to adopt redirected host %q, got %q", newHost.URL, got)
 	}
 }
 

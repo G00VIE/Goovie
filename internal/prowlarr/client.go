@@ -542,7 +542,7 @@ func fetchAnimeFromKitsu(query string, animeType string) ([]JikanAnime, error) {
 }
 
 func fetchAnimeFromAnikoto(query string) ([]JikanAnime, error) {
-	searchURL := fmt.Sprintf("%s/filter?keyword=%s", config.AnikotoBaseURL, url.QueryEscape(query))
+	searchURL := fmt.Sprintf("%s/filter?keyword=%s", config.GetAnikotoBaseURL(), url.QueryEscape(query))
 	req, err := http.NewRequest("GET", searchURL, nil)
 	if err != nil {
 		return nil, err
@@ -559,13 +559,16 @@ func fetchAnimeFromAnikoto(query string) ([]JikanAnime, error) {
 	if resp.StatusCode != http.StatusOK {
 		return nil, fmt.Errorf("Anikoto HTTP error: %d", resp.StatusCode)
 	}
+	if resp.Request != nil && resp.Request.URL != nil && resp.Request.URL.Scheme != "" && resp.Request.URL.Host != "" {
+		config.SetAnikotoBaseURL(resp.Request.URL.Scheme + "://" + resp.Request.URL.Host)
+	}
 
 	bodyBytes, err := io.ReadAll(resp.Body)
 	if err != nil {
 		return nil, err
 	}
 
-	searchRE := regexp.MustCompile(`class="name d-title"\s+href="https://anikototv\.to/watch/([^/"]+)(?:/ep-\d+)?"[^>]*>([^<]+)</a>`)
+	searchRE := regexp.MustCompile(`class="name d-title"\s+href="(?:https?://[^/"]+)?/watch/([^/"]+)(?:/ep-\d+)?"[^>]*>([^<]+)</a>`)
 	matches := searchRE.FindAllStringSubmatch(string(bodyBytes), -1)
 	if len(matches) == 0 {
 		return nil, fmt.Errorf("no matches on Anikoto")
