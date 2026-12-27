@@ -45,7 +45,7 @@
 
 ```powershell
 # Scoop (recommended package manager)
-scoop bucket add goovie https://github.com/G00VIE/scoop-bucket && scoop install goovie
+scoop bucket add goovie https://github.com/G00VIE/scoop-bucket; scoop install goovie
 
 # PowerShell 1-line installer (SHA256 verified + adds to User PATH)
 irm https://raw.githubusercontent.com/G00VIE/Goovie/main/packaging/install.ps1 | iex

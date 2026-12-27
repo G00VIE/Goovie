@@ -38,7 +38,7 @@ You do **not** need any external Debian, Fedora, macOS, or Windows accounts — 
 
 1. Create any (or all) of these empty public repos inside `G00VIE` (initialized with a `README` so `main` exists):
    - **`G00VIE/homebrew-tap`** → enables `brew install G00VIE/tap/goovie` (macOS & Linux)
-   - **`G00VIE/scoop-bucket`** → enables `scoop bucket add goovie https://github.com/G00VIE/scoop-bucket && scoop install goovie` (Windows)
+   - **`G00VIE/scoop-bucket`** → enables `scoop bucket add goovie https://github.com/G00VIE/scoop-bucket; scoop install goovie` (Windows)
    - **`G00VIE/packages`** (turn on **Settings → Pages → Deploy from branch `main` / `(root)`**) → enables:
      - **Fedora/RHEL:** `sudo curl -fsSL https://g00vie.github.io/packages/rpm/goovie.repo -o /etc/yum.repos.d/goovie.repo && sudo dnf install goovie`
      - **Debian/Ubuntu:** `sudo curl -fsSL https://g00vie.github.io/packages/apt/goovie.list -o /etc/apt/sources.list.d/goovie.list && sudo apt update && sudo apt install goovie`
