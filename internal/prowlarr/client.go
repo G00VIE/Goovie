@@ -22,6 +22,11 @@ import (
 	tea "github.com/charmbracelet/bubbletea"
 )
 
+var (
+	CinemetaBaseURL   = "https://v3-cinemeta.strem.io"
+	AniListGraphQLURL = "https://graphql.anilist.co"
+)
+
 type ErrMsg struct{ Err error }
 type SearchResultMsg struct {
 	IndexerID int
@@ -69,7 +74,7 @@ func fetchWithRetry(targetUrl string) (*http.Response, error) {
 func FetchCinemetaMovies(query string) tea.Cmd {
 	return func() tea.Msg {
 		safeQuery := url.QueryEscape(strings.ToLower(strings.TrimSpace(query)))
-		targetUrl := fmt.Sprintf("https://v3-cinemeta.strem.io/catalog/movie/top/search=%s.json", safeQuery)
+		targetUrl := fmt.Sprintf("%s/catalog/movie/top/search=%s.json", CinemetaBaseURL, safeQuery)
 
 		resp, err := fetchWithRetry(targetUrl)
 		if err != nil {
@@ -80,6 +85,61 @@ func FetchCinemetaMovies(query string) tea.Cmd {
 		var catalog CinemetaCatalog
 		json.NewDecoder(resp.Body).Decode(&catalog)
 		return CinemetaMsg(catalog.Metas)
+	}
+}
+
+// FetchTrendingMovies fetches popular/trending movies from Cinemeta.
+func FetchTrendingMovies() tea.Cmd {
+	return func() tea.Msg {
+		targetUrl := fmt.Sprintf("%s/catalog/movie/top.json", CinemetaBaseURL)
+		resp, err := fetchWithRetry(targetUrl)
+		if err != nil {
+			return ErrMsg{fmt.Errorf("failed to fetch trending movies: %v", err)}
+		}
+		defer resp.Body.Close()
+
+		var catalog CinemetaCatalog
+		if err := json.NewDecoder(resp.Body).Decode(&catalog); err != nil {
+			return ErrMsg{fmt.Errorf("failed to decode trending movies: %v", err)}
+		}
+		if len(catalog.Metas) > 30 {
+			catalog.Metas = catalog.Metas[:30]
+		}
+		return CinemetaMsg(catalog.Metas)
+	}
+}
+
+// FetchTrendingTVShows fetches popular/trending series from Cinemeta.
+func FetchTrendingTVShows() tea.Cmd {
+	return func() tea.Msg {
+		targetUrl := fmt.Sprintf("%s/catalog/series/top.json", CinemetaBaseURL)
+		resp, err := fetchWithRetry(targetUrl)
+		if err != nil {
+			return ErrMsg{fmt.Errorf("failed to fetch trending TV shows: %v", err)}
+		}
+		defer resp.Body.Close()
+
+		var catalog CinemetaCatalog
+		if err := json.NewDecoder(resp.Body).Decode(&catalog); err != nil {
+			return ErrMsg{fmt.Errorf("failed to decode trending TV shows: %v", err)}
+		}
+		var shows []TVMazeShow
+		for i, m := range catalog.Metas {
+			if i >= 30 {
+				break
+			}
+			year := m.Year
+			if year == "" {
+				year = m.ReleaseInfo
+			}
+			shows = append(shows, TVMazeShow{
+				ID:        -(i + 1),
+				Name:      m.Name,
+				Premiered: year,
+				ImdbID:    m.ID,
+			})
+		}
+		return TvShowsMsg(shows)
 	}
 }
 
@@ -102,7 +162,7 @@ func FetchTVShows(query string) tea.Cmd {
 		}
 
 		// Fallback to Cinemeta series catalog if TVMaze fails or returns no results
-		cinemetaUrl := fmt.Sprintf("https://v3-cinemeta.strem.io/catalog/series/top/search=%s.json", safeQuery)
+		cinemetaUrl := fmt.Sprintf("%s/catalog/series/top/search=%s.json", CinemetaBaseURL, safeQuery)
 		cResp, cErr := fetchWithRetry(cinemetaUrl)
 		if cErr == nil {
 			defer cResp.Body.Close()
@@ -118,6 +178,7 @@ func FetchTVShows(query string) tea.Cmd {
 						ID:        -(i + 1),
 						Name:      m.Name,
 						Premiered: year,
+						ImdbID:    m.ID,
 					})
 				}
 				return TvShowsMsg(shows)
@@ -430,7 +491,7 @@ func fetchAnimeFromAniList(query string, animeType string) ([]JikanAnime, error)
 		return nil, err
 	}
 
-	req, err := http.NewRequest("POST", "https://graphql.anilist.co", bytes.NewBuffer(jsonData))
+	req, err := http.NewRequest("POST", AniListGraphQLURL, bytes.NewBuffer(jsonData))
 	if err != nil {
 		return nil, err
 	}
@@ -465,14 +526,93 @@ func fetchAnimeFromAniList(query string, animeType string) ([]JikanAnime, error)
 			title = m.Title.Romaji
 		}
 		animes = append(animes, JikanAnime{
-			MalID:    m.IDMal,
-			Title:    title,
-			Type:     m.Format,
-			Year:     m.SeasonYear,
-			Episodes: m.Episodes,
+			MalID:     m.IDMal,
+			AniListID: m.ID,
+			Title:     title,
+			Type:      m.Format,
+			Year:      m.SeasonYear,
+			Episodes:  m.Episodes,
 		})
 	}
 	return animes, nil
+}
+
+// FetchTrendingAnime queries AniList for currently trending anime.
+func FetchTrendingAnime(animeType string) tea.Cmd {
+	return func() tea.Msg {
+		queryStr := `
+		query ($formatIn: [MediaFormat]) {
+			Page(page: 1, perPage: 20) {
+				media(type: ANIME, sort: TRENDING_DESC, format_in: $formatIn) {
+					id
+					idMal
+					title {
+						romaji
+						english
+						native
+					}
+					type
+					format
+					seasonYear
+					episodes
+				}
+			}
+		}
+		`
+		variables := map[string]interface{}{}
+		if animeType != "All" && animeType != "" {
+			apiType := strings.ToUpper(animeType)
+			if apiType == "SERIES" {
+				variables["formatIn"] = []string{"TV", "TV_SHORT", "ONA"}
+			} else if apiType == "MOVIES" {
+				variables["formatIn"] = []string{"MOVIE"}
+			} else {
+				variables["formatIn"] = []string{apiType}
+			}
+		}
+		jsonData, err := json.Marshal(map[string]interface{}{"query": queryStr, "variables": variables})
+		if err != nil {
+			return ErrMsg{err}
+		}
+		req, err := http.NewRequest("POST", AniListGraphQLURL, bytes.NewBuffer(jsonData))
+		if err != nil {
+			return ErrMsg{err}
+		}
+		req.Header.Set("Content-Type", "application/json")
+		req.Header.Set("Accept", "application/json")
+		req.Header.Set("User-Agent", config.UserAgent)
+
+		client := &http.Client{Timeout: 5 * time.Second}
+		resp, err := client.Do(req)
+		if err != nil {
+			return ErrMsg{fmt.Errorf("failed to fetch trending anime: %v", err)}
+		}
+		defer resp.Body.Close()
+		if resp.StatusCode != http.StatusOK {
+			return ErrMsg{fmt.Errorf("AniList HTTP error: %d", resp.StatusCode)}
+		}
+
+		var results AniListResponse
+		if err := json.NewDecoder(resp.Body).Decode(&results); err != nil {
+			return ErrMsg{err}
+		}
+		var animes []JikanAnime
+		for _, m := range results.Data.Page.Media {
+			title := m.Title.English
+			if title == "" {
+				title = m.Title.Romaji
+			}
+			animes = append(animes, JikanAnime{
+				MalID:     m.IDMal,
+				AniListID: m.ID,
+				Title:     title,
+				Type:      m.Format,
+				Year:      m.SeasonYear,
+				Episodes:  m.Episodes,
+			})
+		}
+		return AnimeMsg(animes)
+	}
 }
 
 func fetchAnimeFromKitsu(query string, animeType string) ([]JikanAnime, error) {

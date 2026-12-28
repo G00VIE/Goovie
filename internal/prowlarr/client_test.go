@@ -417,3 +417,50 @@ func TestFetchAnime_ReturnsCmd(t *testing.T) {
 	}
 }
 
+func TestFetchTrendingMoviesAndTVShows(t *testing.T) {
+	ts := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch r.URL.Path {
+		case "/catalog/movie/top.json":
+			w.Write([]byte(`{"metas":[{"id":"tt0133093","name":"The Matrix","releaseInfo":"1999"}]}`))
+		case "/catalog/series/top.json":
+			w.Write([]byte(`{"metas":[{"id":"tt0903747","name":"Breaking Bad","releaseInfo":"2008-2013"}]}`))
+		default:
+			http.NotFound(w, r)
+		}
+	}))
+	defer ts.Close()
+
+	orig := CinemetaBaseURL
+	CinemetaBaseURL = ts.URL
+	defer func() { CinemetaBaseURL = orig }()
+
+	mMsg := FetchTrendingMovies()()
+	movies, ok := mMsg.(CinemetaMsg)
+	if !ok || len(movies) != 1 || movies[0].ID != "tt0133093" {
+		t.Fatalf("unexpected trending movies: %+v", mMsg)
+	}
+
+	tvMsg := FetchTrendingTVShows()()
+	shows, ok := tvMsg.(TvShowsMsg)
+	if !ok || len(shows) != 1 || shows[0].ResolveIMDB() != "tt0903747" {
+		t.Fatalf("unexpected trending TV shows: %+v", tvMsg)
+	}
+}
+
+func TestFetchTrendingAnime(t *testing.T) {
+	ts := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Write([]byte(`{"data":{"Page":{"media":[{"id":16498,"idMal":16498,"title":{"english":"Attack on Titan"},"format":"TV","seasonYear":2013,"episodes":25}]}}}`))
+	}))
+	defer ts.Close()
+
+	orig := AniListGraphQLURL
+	AniListGraphQLURL = ts.URL
+	defer func() { AniListGraphQLURL = orig }()
+
+	msg := FetchTrendingAnime("Series")()
+	animes, ok := msg.(AnimeMsg)
+	if !ok || len(animes) != 1 || animes[0].AniListID != 16498 || animes[0].MalID != 16498 {
+		t.Fatalf("unexpected trending anime: %+v", msg)
+	}
+}
+
